@@ -1,0 +1,142 @@
+import * as vscode from "vscode";
+import { TS_SELECTOR, TS_LANGUAGES, debounce } from "./utils";
+import { componentIndex } from "./componentIndex";
+import {
+  applyHighlight,
+  applyTagMatch,
+  refreshHighlightStyles,
+} from "./highlight";
+import { getFoldingProvider } from "./folding";
+import { getFormatProvider, computeTemplateEdits } from "./format";
+import { getCompletionProvider } from "./completion";
+import { getDefinitionProvider } from "./definition";
+import { registerAutoClose } from "./autoClose";
+import {
+  initDiagnostics,
+  scheduleDiagnostics,
+  revalidateOpenDocuments,
+} from "./diagnostics";
+
+export function activate(context: vscode.ExtensionContext): void {
+  // Decoration styles (rebuilt whenever settings change).
+  refreshHighlightStyles();
+  initDiagnostics(context);
+  void componentIndex.startWatching();
+
+  // Build the component index once the workspace is ready.
+  if (vscode.workspace.workspaceFolders?.length) {
+    void componentIndex.scan(vscode.workspace.workspaceFolders);
+  }
+
+  // On-demand indexing: when a TypeScript document is opened (or is already
+  // open) we parse it immediately. This keeps component completion working
+  // even for single-file workspaces and for components the workspace scan
+  // may have missed. No workspace folder is required.
+  const indexTsDoc = (doc: vscode.TextDocument): void => {
+    if (TS_LANGUAGES.includes(doc.languageId)) {
+      void componentIndex.parseFile(doc.uri);
+    }
+  };
+  if (vscode.window.activeTextEditor) {
+    indexTsDoc(vscode.window.activeTextEditor.document);
+  }
+
+  // --- providers -----------------------------------------------------------
+  context.subscriptions.push(
+    vscode.languages.registerFoldingRangeProvider(TS_SELECTOR, getFoldingProvider()),
+    vscode.languages.registerDocumentFormattingEditProvider(TS_SELECTOR, getFormatProvider()),
+    vscode.languages.registerCompletionItemProvider(
+      TS_SELECTOR,
+      getCompletionProvider(),
+      "-",
+      "<",
+      ".",
+      " ",
+      "$",
+      "{"
+    ),
+    vscode.languages.registerDefinitionProvider(TS_SELECTOR, getDefinitionProvider())
+  );
+
+  registerAutoClose(context);
+
+  // --- dynamic re-rendering ------------------------------------------------
+  const refreshDeco = debounce((editor: vscode.TextEditor | undefined) => {
+    if (editor) {
+      applyHighlight(editor);
+    }
+  }, 150);
+
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor) {
+        indexTsDoc(editor.document);
+        applyHighlight(editor);
+        applyTagMatch(editor);
+      }
+    }),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      indexTsDoc(doc);
+    }),
+    vscode.window.onDidChangeTextEditorSelection((e) => {
+      applyTagMatch(e.textEditor);
+    }),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (!TS_LANGUAGES.includes(e.document.languageId)) return;
+      scheduleDiagnostics(e.document);
+      const active = vscode.window.activeTextEditor;
+      if (active && active.document.uri.toString() === e.document.uri.toString()) {
+        refreshDeco(active);
+        applyTagMatch(active);
+      }
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration("compelem")) return;
+      refreshHighlightStyles();
+      revalidateOpenDocuments();
+      const active = vscode.window.activeTextEditor;
+      if (active) {
+        applyHighlight(active);
+        applyTagMatch(active);
+      }
+    })
+  );
+
+  // The active editor should be decorated on activation too.
+  const active = vscode.window.activeTextEditor;
+  if (active) {
+    applyHighlight(active);
+    applyTagMatch(active);
+    if (TS_LANGUAGES.includes(active.document.languageId)) {
+      scheduleDiagnostics(active.document);
+    }
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("compelem.formatTemplates", async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const edits = computeTemplateEdits(editor.document);
+      if (!edits.length) return;
+      const we = new vscode.WorkspaceEdit();
+      we.set(editor.document.uri, edits);
+      await vscode.workspace.applyEdit(we);
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("compelem.refreshComponentIndex", async () => {
+      if (vscode.workspace.workspaceFolders) {
+        await componentIndex.scan(vscode.workspace.workspaceFolders);
+      }
+      await componentIndex.startWatching();
+      void vscode.window.showInformationMessage(
+        "Compelem component index refreshed."
+      );
+    })
+  );
+}
+
+export function deactivate(): void {
+  componentIndex.disposeWatching();
+}

@@ -1,0 +1,421 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "scopeName": "text.html.compelem",
+  "injectionSelector": "L:source.ts -comment -string, L:source.tsx -comment -string, L:source.js -comment -string, L:source.jsx -comment -string, L:source.js.jsx -comment -string",
+  "patterns": [
+    { "include": "#compelem-html-template" },
+    { "include": "#compelem-css-template" }
+  ],
+  "repository": {
+    "compelem-html-template": {
+      "comment": "h`<div>...</div>` — HTML is tokenized directly with the canonical scopes VSCode's default .html theme colors (entity.name.tag.html / entity.other.attribute-name.html / string.quoted.*.html ...). We do NOT rely on the external `text.html.derivative` grammar so coloring works regardless of whether that embedded grammar resolves in the host editor. ONLY the value of a `style=\"...\"` attribute is additionally tokenized as CSS (see #style-attr). `${ ... }` interpolations are colored as TypeScript by #template-substitution (which runs first).",
+      "name": "meta.embedded.block.compelem-html",
+      "contentName": "meta.embedded.block.html",
+      "begin": "(?<![$\\w.])(h)\\s*(?:<[^<>`]*>)?\\s*(`)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.tagged-template.ts" },
+        "2": { "name": "punctuation.definition.string.template.begin.ts" }
+      },
+      "end": "(`)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.string.template.end.ts" }
+      },
+      "patterns": [
+        { "include": "#template-escape" },
+        { "include": "#template-substitution" },
+        { "include": "#html-comment" },
+        { "include": "#html-tag" }
+      ]
+    },
+    "compelem-css-template": {
+      "comment": "CSS inside backticks: css`...`, scss`...`, styleSheet`...`, cssSheets`...`, insertStyleSheet(`...`) or any template literal tagged with a /* css */ marker comment. Tokenized directly with the canonical scopes VSCode's default .css theme colors (entity.other.attribute-name.class.css / support.type.property-name.css / support.constant.property-value.css ...). Does NOT rely on the external `source.css` grammar. The CSS ruleset (#css-ruleset) handles compound selectors like `.cls div`, comma-separated selectors `a, b`, combinators `> + ~`, pseudo-classes/elements, attribute selectors, at-rules, and ${...} interpolations at every nesting level.",
+      "name": "meta.embedded.block.compelem-css",
+      "contentName": "meta.embedded.block.css",
+      "begin": "(?:(?<![$\\w])(css|scss|styleSheet|cssSheets|insertStyleSheet|adoptStyleSheet|appendStyleSheet)\\s*(?:<[^<>`]*>)?\\s*\\(?\\s*|/\\*\\s*[Cc][Ss][Ss]\\s*\\*/\\s*)(`)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.tagged-template.ts" },
+        "2": { "name": "punctuation.definition.string.template.begin.ts" }
+      },
+      "end": "(`)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.string.template.end.ts" }
+      },
+      "patterns": [
+        { "include": "#template-escape" },
+        { "include": "#template-substitution" },
+        { "include": "#css-comment" },
+        { "include": "#css-at-rule-statement" },
+        { "include": "#css-at-rule-block" },
+        { "include": "#css-ruleset" },
+        { "include": "#css-decl" }
+      ]
+    },
+    "html-comment": {
+      "name": "comment.block.html",
+      "begin": "<!--",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.html" } },
+      "end": "-->",
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.html" } }
+    },
+    "html-tag": {
+      "name": "meta.tag.html",
+      "begin": "(</?)([a-zA-Z][a-zA-Z0-9-]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.html" },
+        "2": { "name": "entity.name.tag.html" }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.html" }
+      },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#style-attr" },
+        { "include": "#html-attr-value" },
+        { "include": "#html-attr" }
+      ]
+    },
+    "html-attr": {
+      "name": "meta.attribute.html",
+      "match": "([.?]?[a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": { "name": "entity.other.attribute-name.html" }
+      }
+    },
+    "html-attr-value": {
+      "name": "meta.attribute.html",
+      "begin": "=\\s*(\"|')",
+      "beginCaptures": {
+        "0": { "name": "keyword.operator.assignment.html" },
+        "1": { "name": "punctuation.definition.string.begin.html" }
+      },
+      "end": "(\"|')",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.string.end.html" }
+      },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "match": "[^\"`$]+", "name": "string.quoted.double.html" }
+      ]
+    },
+    "style-attr": {
+      "comment": "The value of a `style=\"...\"` attribute on an h`` tag is tokenized as CSS (the only CSS coloring allowed inside an h`` template). The attribute name itself is colored as a normal HTML attribute.",
+      "name": "meta.attribute.html",
+      "begin": "(style)\\b\\s*(=)\\s*(\"|')",
+      "beginCaptures": {
+        "1": { "name": "entity.other.attribute-name.html" },
+        "2": { "name": "keyword.operator.assignment.html" },
+        "3": { "name": "punctuation.definition.string.begin.html" }
+      },
+      "end": "(\"|')",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.string.end.html" }
+      },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-decl-inline" }
+      ]
+    },
+    "css-decl-inline": {
+      "name": "meta.declaration.css",
+      "match": "([a-zA-Z-]+)\\s*(:)\\s*([^;\"'$={}]*)\\s*(;)?",
+      "captures": {
+        "1": { "name": "support.type.property-name.css" },
+        "2": { "name": "punctuation.separator.css" },
+        "3": { "name": "support.constant.property-value.css" },
+        "4": { "name": "punctuation.terminator.css" }
+      }
+    },
+    "css-comment": {
+      "name": "comment.block.css",
+      "begin": "/\\*",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.css" } },
+      "end": "\\*/",
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.css" } }
+    },
+
+    "css-ruleset": {
+      "comment": "A CSS rule: selector list + declaration block. Handles compound selectors (.cls div), comma-separated selectors (a, b), combinators (>, +, ~), pseudo-classes (:hover) / pseudo-elements (::before), attribute selectors ([attr=val]), ID selectors (#id), universal selector (*), and ${...} interpolations within selectors. The selector text is captured and further tokenized by #css-selector sub-patterns via beginCaptures.",
+      "name": "meta.rule.css",
+      "begin": "((?:\\$\\{[^}]*\\}|[^{};])+?)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "meta.selector.css",
+          "patterns": [
+            { "include": "#template-substitution" },
+            { "include": "#css-selector" }
+          ]
+        },
+        "2": { "name": "punctuation.section.block.begin.css" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.css" } },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-comment" },
+        { "include": "#css-at-rule-statement" },
+        { "include": "#css-at-rule-block" },
+        { "include": "#css-ruleset" },
+        { "include": "#css-decl" }
+      ]
+    },
+    "css-selector": {
+      "comment": "Sub-patterns for tokenizing a CSS selector list. Tried in order — more specific patterns (pseudo-element, pseudo-class, attribute, class, id, wildcard) before the generic type-selector catch-all.",
+      "patterns": [
+        { "include": "#css-sel-pseudo-element" },
+        { "include": "#css-sel-pseudo-class" },
+        { "include": "#css-sel-attr" },
+        { "include": "#css-sel-class" },
+        { "include": "#css-sel-id" },
+        { "include": "#css-sel-wildcard" },
+        { "include": "#css-sel-type" },
+        { "include": "#css-sel-combinator" },
+        { "include": "#css-sel-comma" }
+      ]
+    },
+    "css-sel-pseudo-element": {
+      "match": "(::)([a-zA-Z-]+)",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.css" },
+        "2": { "name": "entity.other.attribute-name.pseudo-element.css" }
+      }
+    },
+    "css-sel-pseudo-class": {
+      "match": "(:)([a-zA-Z-]+)(\\([^)]*\\))?",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.css" },
+        "2": { "name": "entity.other.attribute-name.pseudo-class.css" },
+        "3": { "name": "meta.brace.css" }
+      }
+    },
+    "css-sel-attr": {
+      "match": "(\\[)([^\\]]*)(\\])",
+      "captures": {
+        "1": { "name": "punctuation.definition.attribute-selector.begin.bracket.square.css" },
+        "2": {
+          "patterns": [
+            { "match": "[~|^$*]?=", "name": "keyword.operator.attribute-selector.css" },
+            { "match": "[a-zA-Z_-][\\w-]*", "name": "entity.other.attribute-name.css" },
+            { "include": "#css-string" },
+            { "include": "#template-substitution" }
+          ]
+        },
+        "3": { "name": "punctuation.definition.attribute-selector.end.bracket.square.css" }
+      }
+    },
+    "css-sel-class": {
+      "match": "(\\.)([a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.css" },
+        "2": { "name": "entity.other.attribute-name.class.css" }
+      }
+    },
+    "css-sel-id": {
+      "match": "(#)([a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": { "name": "punctuation.definition.entity.css" },
+        "2": { "name": "entity.other.attribute-name.id.css" }
+      }
+    },
+    "css-sel-wildcard": {
+      "match": "\\*",
+      "name": "entity.name.tag.wildcard.css"
+    },
+    "css-sel-type": {
+      "match": "[a-zA-Z][\\w-]*",
+      "name": "entity.name.tag.css"
+    },
+    "css-sel-combinator": {
+      "match": "\\s*[>+~]\\s*",
+      "name": "keyword.operator.combinator.css"
+    },
+    "css-sel-comma": {
+      "match": ",",
+      "name": "punctuation.separator.list.comma.css"
+    },
+
+    "css-at-rule-block": {
+      "comment": "At-rules with a declaration block: @media, @keyframes, @supports, @page, @font-face, @container, @layer, @scope, @counter-style, @font-feature-values, @document, @viewport. The at-keyword and prelude are captured by begin, the block content (declarations + nested rules) is handled by the inner patterns.",
+      "name": "meta.at-rule.block.css",
+      "begin": "(@[a-zA-Z-]+)\\b((?:\\$\\{[^}]*\\}|[^{};])*?)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.at-rule.css" },
+        "2": {
+          "name": "meta.at-rule.prelude.css",
+          "patterns": [
+            { "include": "#template-substitution" },
+            { "include": "#css-at-rule-prelude" }
+          ]
+        },
+        "3": { "name": "punctuation.section.block.begin.css" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.css" } },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-comment" },
+        { "include": "#css-at-rule-statement" },
+        { "include": "#css-at-rule-block" },
+        { "include": "#css-ruleset" },
+        { "include": "#css-decl" }
+      ]
+    },
+    "css-at-rule-statement": {
+      "comment": "At-rules ending with ; (no block): @import, @charset, @namespace, @layer name;. The at-keyword is captured by begin, the rest (url, string, layer name) is tokenized by the inner patterns until the terminating ;.",
+      "name": "meta.at-rule.statement.css",
+      "begin": "(@[a-zA-Z-]+)\\b",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.at-rule.css" }
+      },
+      "end": "(;)",
+      "endCaptures": {
+        "1": { "name": "punctuation.terminator.css" }
+      },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-function" },
+        { "include": "#css-string" },
+        { "include": "#css-number" },
+        { "include": "#css-keyword-value" }
+      ]
+    },
+    "css-at-rule-prelude": {
+      "comment": "Tokenize the prelude of an at-rule — media query features/types, keyframe animation names, supports conditions, etc.",
+      "patterns": [
+        {
+          "match": "\\b(max-width|min-width|max-height|min-height|width|height|orientation|aspect-ratio|resolution|color|color-index|monochrome|scan|grid|screen|print|all|speech|tv|and|or|not|only|hover|pointer|any-hover|any-pointer|prefers-color-scheme|prefers-reduced-motion|prefers-contrast|prefers-reduced-transparency|inverted-colors|light-level|scripting)\\b",
+          "name": "support.constant.media.css"
+        },
+        { "include": "#css-number" },
+        { "include": "#css-color" },
+        {
+          "match": "[a-zA-Z_][\\w-]*",
+          "name": "entity.other.attribute-name.css"
+        },
+        {
+          "match": "[():,><=~|^$*]",
+          "name": "punctuation.css"
+        }
+      ]
+    },
+
+    "css-decl": {
+      "comment": "A CSS declaration: property: value; — uses begin/end so ${...} interpolations in the value are handled by inner patterns. Supports standard properties (color, background-color), vendor-prefixed properties (-webkit-transform), and CSS custom properties (--my-color).",
+      "name": "meta.declaration.css",
+      "begin": "(--[\\w-]+|[a-zA-Z-]+)\\s*(:)",
+      "beginCaptures": {
+        "1": { "name": "support.type.property-name.css" },
+        "2": { "name": "punctuation.separator.css" }
+      },
+      "end": "(;)|(?=\\})",
+      "endCaptures": {
+        "1": { "name": "punctuation.terminator.css" }
+      },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-important" },
+        { "include": "#css-color" },
+        { "include": "#css-number" },
+        { "include": "#css-function" },
+        { "include": "#css-string" },
+        { "include": "#css-variable" },
+        { "include": "#css-comma" },
+        { "include": "#css-keyword-value" }
+      ]
+    },
+    "css-color": {
+      "comment": "Hex color values (#fff, #aabbcc, #aabbccff). Named colors are handled by the #css-keyword-value catch-all with support.constant.property-value.css scope.",
+      "match": "#[0-9a-fA-F]{3,8}\\b",
+      "name": "constant.color.css"
+    },
+    "css-number": {
+      "match": "[-+]?\\d*\\.?\\d+(px|em|rem|ex|ch|vw|vh|vmin|vmax|%|s|ms|deg|rad|grad|turn|fr|pt|pc|in|cm|mm|Hz|kHz|dpi|dpcm|dppx|x|q|rpx|cap|ic|lh|rlh|vi|vb|svc|svi|svh|svw|lvh|lvi|lvw|dvh|dvi|dvw)?",
+      "captures": {
+        "1": { "name": "keyword.other.unit.css" }
+      }
+    },
+    "css-function": {
+      "comment": "CSS function calls: var(), calc(), rgb(), rgba(), hsl(), url(), linear-gradient(), etc. Handles ${...} inside the function arguments.",
+      "name": "meta.function-call.css",
+      "begin": "([a-zA-Z-]+)\\s*(\\()",
+      "beginCaptures": {
+        "1": { "name": "support.function.css" },
+        "2": { "name": "punctuation.section.parens.begin.css" }
+      },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.section.parens.end.css" } },
+      "patterns": [
+        { "include": "#template-substitution" },
+        { "include": "#css-variable" },
+        { "include": "#css-color" },
+        { "include": "#css-number" },
+        { "include": "#css-string" },
+        { "include": "#css-keyword-value" },
+        { "include": "#css-comma" }
+      ]
+    },
+    "css-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.css",
+          "begin": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.css" } },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.css" } },
+          "patterns": [
+            { "match": "\\\\.", "name": "constant.character.escape.css" },
+            { "include": "#template-substitution" }
+          ]
+        },
+        {
+          "name": "string.quoted.single.css",
+          "begin": "'",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.css" } },
+          "end": "'",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.css" } },
+          "patterns": [
+            { "match": "\\\\.", "name": "constant.character.escape.css" },
+            { "include": "#template-substitution" }
+          ]
+        }
+      ]
+    },
+    "css-variable": {
+      "comment": "CSS custom property reference: --my-color (used inside var() or as a value).",
+      "match": "--[\\w-]+",
+      "name": "variable.other.css"
+    },
+    "css-important": {
+      "match": "!\\s*important\\b",
+      "name": "keyword.important.css"
+    },
+    "css-keyword-value": {
+      "comment": "Catch-all for CSS keyword values (auto, none, inherit, flex, block, solid, red, blue, ...) that were not matched by more specific patterns.",
+      "match": "[a-zA-Z][\\w-]*",
+      "name": "support.constant.property-value.css"
+    },
+    "css-comma": {
+      "match": ",",
+      "name": "punctuation.separator.list.comma.css"
+    },
+
+    "template-substitution": {
+      "comment": "`${ ... }` interpolation — always colored as TypeScript, never as HTML/CSS.",
+      "name": "meta.template.expression.ts",
+      "contentName": "meta.embedded.line.ts",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.begin.ts" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.end.ts" }
+      },
+      "patterns": [{ "include": "source.ts" }]
+    },
+    "template-escape": {
+      "match": "\\\\[`$\\\\]",
+      "name": "constant.character.escape.ts"
+    }
+  }
+}

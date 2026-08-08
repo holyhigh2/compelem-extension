@@ -1,0 +1,142 @@
+import * as vscode from "vscode";
+
+export interface CompelemConfig {
+  highlight: { enabled: boolean };
+  colors: {
+    directiveFunction: string;
+    tagMatch: string;
+  };
+  completion: {
+    components: boolean;
+    directives: boolean;
+    pascalCase: boolean;
+    autoCloseTags: boolean;
+    autoInsertPropValue: boolean;
+  };
+  diagnostics: {
+    enabled: boolean;
+    rules: { ref: boolean; dotAttrs: boolean; nativeModifier: boolean; duplicateDirective: boolean };
+    severity: { error: vscode.DiagnosticSeverity | null; warning: vscode.DiagnosticSeverity | null };
+  };
+  folding: { enabled: boolean };
+  navigation: { enabled: boolean };
+  format: { enabled: boolean; indentSize: number };
+  directives: { functions: string[] };
+  componentIndex: { patterns: string[] };
+}
+
+function toSeverity(
+  v: string | undefined
+): vscode.DiagnosticSeverity | null {
+  switch (v) {
+    case "error":
+      return vscode.DiagnosticSeverity.Error;
+    case "warning":
+      return vscode.DiagnosticSeverity.Warning;
+    case "info":
+      return vscode.DiagnosticSeverity.Information;
+    case "hint":
+      return vscode.DiagnosticSeverity.Hint;
+    case "off":
+    default:
+      return null;
+  }
+}
+
+const DEFAULT_DIRECTIVE_FUNCTIONS = [
+  "show",
+  "ifTrue",
+  "ifElse",
+  "forEach",
+  "when",
+  "slot",
+  "html",
+  "classes",
+  "styles",
+  "model",
+  "bind",
+  "debounced",
+  "throttled",
+];
+
+/**
+ * Read the "compelem.*" settings from the VS Code configuration. This is
+ * called each time a feature runs, so changing a setting is picked up
+ * immediately (no restart needed).
+ */
+export function getConfig(): CompelemConfig {
+  const c = vscode.workspace.getConfiguration("compelem");
+
+  const rawSeverity = c.get<{ error?: string; warning?: string }>(
+    "diagnostics.severity",
+    { error: "error", warning: "warning" }
+  );
+
+  return {
+    highlight: {
+      enabled: c.get<boolean>("highlight.enabled", true),
+    },
+    colors: {
+      directiveFunction: c.get<string>("colors.directiveFunction", "#e5c07b"),
+      tagMatch: c.get<string>("colors.tagMatch", "#3a86ff"),
+    },
+    completion: {
+      components: c.get<boolean>("completion.components", true),
+      directives: c.get<boolean>("completion.directives", true),
+      pascalCase: c.get<boolean>("completion.pascalCase", true),
+      autoCloseTags: c.get<boolean>("completion.autoCloseTags", true),
+      autoInsertPropValue: c.get<boolean>(
+        "completion.autoInsertPropValue",
+        true
+      ),
+    },
+    diagnostics: {
+      enabled: c.get<boolean>("diagnostics.enabled", true),
+      rules: {
+        ref: c.get<boolean>("diagnostics.rules.ref", true),
+        dotAttrs: c.get<boolean>("diagnostics.rules.dotAttrs", true),
+        nativeModifier: c.get<boolean>(
+          "diagnostics.rules.nativeModifier",
+          true
+        ),
+        duplicateDirective: c.get<boolean>(
+          "diagnostics.rules.duplicateDirective",
+          true
+        ),
+      },
+      severity: {
+        error: toSeverity(rawSeverity.error),
+        warning: toSeverity(rawSeverity.warning),
+      },
+    },
+    folding: { enabled: c.get<boolean>("folding.enabled", true) },
+    navigation: { enabled: c.get<boolean>("navigation.enabled", true) },
+    format: {
+      enabled: c.get<boolean>("format.enabled", true),
+      indentSize: c.get<number>("format.indentSize", 0),
+    },
+    directives: {
+      functions: c.get<string[]>(
+        "directives.functions",
+        DEFAULT_DIRECTIVE_FUNCTIONS
+      ),
+    },
+    componentIndex: {
+      patterns: c.get<string[]>("componentIndex.patterns", [
+        "**/src/**/*.ts",
+        "**/src/**/*.tsx",
+        "!**/node_modules/**",
+      ]),
+    },
+  };
+}
+
+/**
+ * A component tag is either a lowercase `l-*` custom element or, when
+ * enabled, any PascalCase identifier (e.g. `<ProgressLinear>`).
+ */
+export function isComponentTag(cfg: CompelemConfig, name: string): boolean {
+  if (/^l-[a-z]/.test(name)) return true;
+  if (cfg.completion.pascalCase && /^[A-Z][A-Za-z0-9]*$/.test(name)) return true;
+  return false;
+}

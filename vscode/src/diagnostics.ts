@@ -1,0 +1,154 @@
+import * as vscode from "vscode";
+import { getConfig, isComponentTag } from "./config";
+import {
+  findTemplateRanges,
+  tokenizeTags,
+} from "./htmlParser";
+import { docRangeAt, escapeRegExp } from "./utils";
+
+let collection: vscode.DiagnosticCollection;
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function initDiagnostics(context: vscode.ExtensionContext): void {
+  collection = vscode.languages.createDiagnosticCollection("compelem");
+  context.subscriptions.push(collection);
+}
+
+export function scheduleDiagnostics(doc: vscode.TextDocument): void {
+  if (!collection) return;
+  const cfg = getConfig();
+  if (!cfg.diagnostics.enabled) {
+    collection.delete(doc.uri);
+    return;
+  }
+  const key = doc.uri.toString();
+  const t = timers.get(key);
+  if (t) clearTimeout(t);
+  timers.set(key, setTimeout(() => runDiagnostics(doc), 300));
+}
+
+function push(
+  diags: vscode.Diagnostic[],
+  severity: vscode.DiagnosticSeverity | null,
+  range: vscode.Range,
+  message: string
+): void {
+  if (severity === null) return;
+  diags.push(new vscode.Diagnostic(range, message, severity));
+}
+
+function runDiagnostics(doc: vscode.TextDocument): void {
+  const cfg = getConfig();
+  if (!cfg.diagnostics.enabled) {
+    collection.delete(doc.uri);
+    return;
+  }
+  const text = doc.getText();
+  const diags: vscode.Diagnostic[] = [];
+  const sevError = cfg.diagnostics.severity.error;
+  const sevWarn = cfg.diagnostics.severity.warning;
+
+  for (const range of findTemplateRanges(text)) {
+    const tags = tokenizeTags(text, range);
+    for (const tag of tags) {
+      if (tag.kind !== "open") continue;
+      const isComponent = isComponentTag(cfg, tag.name);
+      const isLTag = /^l-/.test(tag.name);
+
+      for (const a of tag.attrs) {
+        // D1: ref must be an interpolation of a createRef member.
+        if (a.key === "ref" && cfg.diagnostics.rules.ref) {
+          const m = /^\$\{\s*this\s*\.\s*([\w$]+)\s*\}$/.exec(a.value);
+          const range = docRangeAt(doc, a.start, Math.max(0, a.end - a.start));
+          if (!m) {
+            push(
+              diags,
+              sevError,
+              range,
+              "ref must be an interpolation of a createRef member, e.g. ref=\"${this.xxRef}\""
+            );
+          } else {
+            const ident = m[1];
+            const re = new RegExp(
+              "\\b" + escapeRegExp(ident) + "\\s*=\\s*createRef"
+            );
+            if (!re.test(text)) {
+              push(
+                diags,
+                sevWarn,
+                range,
+                `ref target '${ident}' was not detected as a createRef(...) member in this file`
+              );
+            }
+          }
+        }
+
+        // D2: .xx attribute only on an l-xx or PascalCase component.
+        if (
+          (a.prefix === ".") &&
+          cfg.diagnostics.rules.dotAttrs &&
+          !isComponent
+        ) {
+          push(
+            diags,
+            sevError,
+            docRangeAt(doc, a.start, a.keyStart - a.start + a.key.length),
+            `"${a.prefix}${a.key}" directive attribute is only allowed on an l-xx or PascalCase component`
+          );
+        }
+
+        // D3: .native event modifier only on l-xx components.
+        if (
+          a.prefix === "@" &&
+          a.key.toLowerCase().endsWith(".native") &&
+          cfg.diagnostics.rules.nativeModifier &&
+          !isLTag
+        ) {
+          push(
+            diags,
+            sevError,
+            docRangeAt(doc, a.start, a.keyStart - a.start + a.key.length),
+            `".native" event modifier is only allowed on l-xx components`
+          );
+        }
+      }
+
+      // D4: duplicate directive on the same element.
+      // Each directive type (show, bind, classes, etc.) may only appear
+      // once per HTML element.
+      if (cfg.diagnostics.rules.duplicateDirective) {
+        const directiveSet = new Set(cfg.directives.functions);
+        const seen = new Map<string, number>(); // directiveName → first offset
+        for (const expr of tag.directiveExprs) {
+          // Extract the expression text (without ${ and }).
+          const inner = text.slice(expr.start + 2, expr.end - 1);
+          const m = /^\s*([\w$]+)\s*\(/.exec(inner);
+          if (!m) continue;
+          const fnName = m[1];
+          if (!directiveSet.has(fnName)) continue;
+
+          if (seen.has(fnName)) {
+            push(
+              diags,
+              sevError,
+              docRangeAt(doc, expr.start, expr.end - expr.start),
+              `Duplicate directive "${fnName}" — each directive may only appear once per element`
+            );
+          } else {
+            seen.set(fnName, expr.start);
+          }
+        }
+      }
+    }
+  }
+
+  collection.set(doc.uri, diags);
+}
+
+/** Re-validate every open TS document (used after a settings change). */
+export function revalidateOpenDocuments(): void {
+  if (!collection) return;
+  for (const doc of vscode.workspace.textDocuments) {
+    if (doc.languageId === "typescript") scheduleDiagnostics(doc);
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "scopeName": "text.html.compelem.attribute",
+  "comment": "Colors `${ ... }` interpolations inside a compelem h`` template with the default TypeScript coloring, so they never inherit the HTML attribute-value (string) color. Covers ${...} in attribute names, attribute values (quoted) and text. Applies both in the source.ts context and in the embedded html grammar context (via embeddedLanguages, h`` content is mapped to `html`).",
+  "injectionSelector": "L:meta.embedded.block.compelem-html",
+  "injectTo": [
+    "source.ts",
+    "source.tsx",
+    "source.js",
+    "source.js.jsx",
+    "html",
+    "text.html.basic"
+  ],
+  "patterns": [{ "include": "#template-substitution" }],
+  "repository": {
+    "template-substitution": {
+      "name": "meta.template.expression.ts",
+      "contentName": "meta.embedded.line.ts",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.begin.ts" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template-expression.end.ts" }
+      },
+      "patterns": [{ "include": "source.ts" }]
+    }
+  }
+}

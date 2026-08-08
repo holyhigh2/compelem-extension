@@ -1,0 +1,235 @@
+{
+  "name": "compelem-vscode",
+  "displayName": "Compelem",
+  "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
+  "version": "0.1.0",
+  "publisher": "holyhigh2",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holyhigh2/compelem-extension"
+  },
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:typescript"
+  ],
+  "main": "./out/extension.js",
+  "icon": "resources/icon.png",
+  "contributes": {
+    "commands": [
+      {
+        "command": "compelem.refreshComponentIndex",
+        "title": "Compelem: Refresh component index",
+        "icon": "resources/icon-16.png"
+      },
+      {
+        "command": "compelem.formatTemplates",
+        "title": "Compelem: Format h`` templates",
+        "icon": "resources/icon-16.png"
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "text.html.compelem",
+        "path": "./syntaxes/compelem.tmLanguage.json",
+        "injectTo": [
+          "source.ts",
+          "source.tsx",
+          "source.js",
+          "source.js.jsx"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.line.ts": "typescript"
+        }
+      },
+      {
+        "scopeName": "text.html.compelem.attribute",
+        "path": "./syntaxes/compelem-attr.tmLanguage.json",
+        "injectTo": [
+          "source.ts",
+          "source.tsx",
+          "source.js",
+          "source.js.jsx"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.line.ts": "typescript"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Compelem",
+      "properties": {
+        "compelem.colors.directiveFunction": {
+          "type": "string",
+          "default": "#e5c07b",
+          "description": "Color used for compelem directive functions (show/ifTrue/ifElse/forEach/when/slot/html/classes/styles/model/debounced...) called inside h`` templates."
+        },
+        "compelem.colors.tagMatch": {
+          "type": "string",
+          "default": "#3a86ff",
+          "description": "Color used to highlight the paired tag when the cursor is on a tag inside h`` templates."
+        },
+        "compelem.completion.components": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to suggest l-xx / PascalCase components when typing inside h`` templates."
+        },
+        "compelem.completion.directives": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to suggest compelem directives. Element directives (show/bind/classes/styles/model/html) are suggested on HTML tags; text directives (forEach/when/ifTrue/ifElse/slot) are suggested inside ${} interpolations."
+        },
+        "compelem.completion.pascalCase": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether component tags may also be written in PascalCase (e.g. <ProgressLinear)."
+        },
+        "compelem.completion.autoCloseTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert the closing tag when an opening tag is typed inside h`` templates."
+        },
+        "compelem.completion.autoInsertPropValue": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert \"${this.value}\" after the `=` sign when typing a .xx prop attribute on a component tag inside h`` templates."
+        },
+        "compelem.diagnostics.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable code analysis / diagnostics for h`` templates."
+        },
+        "compelem.diagnostics.rules.ref": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that the ref attribute value is an interpolation of a createRef member (e.g. ref=\"${this.xxRef}\")."
+        },
+        "compelem.diagnostics.rules.dotAttrs": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that .xx / ?xx directive attributes are only used on l-xx or PascalCase components."
+        },
+        "compelem.diagnostics.rules.nativeModifier": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that .native event modifiers are only used on l-xx components."
+        },
+        "compelem.diagnostics.rules.duplicateDirective": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that the same directive type (e.g. show, bind, classes) does not appear more than once on a single HTML element."
+        },
+        "compelem.diagnostics.severity": {
+          "type": "object",
+          "default": {
+            "error": "error",
+            "warning": "warning"
+          },
+          "properties": {
+            "error": {
+              "enum": [
+                "error",
+                "warning",
+                "info",
+                "hint",
+                "off"
+              ],
+              "default": "error",
+              "description": "Severity for hard errors (e.g. .native on a native element)."
+            },
+            "warning": {
+              "enum": [
+                "error",
+                "warning",
+                "info",
+                "hint",
+                "off"
+              ],
+              "default": "warning",
+              "description": "Severity for soft warnings (e.g. ref target cannot be proven as createRef)."
+            }
+          }
+        },
+        "compelem.folding.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable code folding for paired tags inside h`` templates."
+        },
+        "compelem.navigation.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Ctrl+click navigation for component tags, this.xxx members and css classes inside h`` templates."
+        },
+        "compelem.format.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable formatting of the HTML inside h`` templates (Format Document / format on save)."
+        },
+        "compelem.format.indentSize": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Number of spaces per indentation level when formatting `h`` ` templates. Set to `0` (default) to follow the editor's `#editor.tabSize#` / `#editor.insertSpaces#` settings. For example, set to `2` to always indent by 2 spaces regardless of the editor configuration."
+        },
+        "compelem.directives.functions": {
+          "type": "array",
+          "default": [
+            "show",
+            "ifTrue",
+            "ifElse",
+            "forEach",
+            "when",
+            "slot",
+            "html",
+            "classes",
+            "styles",
+            "model",
+            "bind",
+            "debounced",
+            "throttled"
+          ],
+          "description": "Directive functions called inside h`` templates that are highlighted distinctly and offered as completions."
+        },
+        "compelem.componentIndex.patterns": {
+          "type": "array",
+          "default": [
+            "**/src/**/*.ts",
+            "**/src/**/*.tsx",
+            "!**/node_modules/**"
+          ],
+          "description": "Glob patterns searched to build the component index (l-xx tags) used for completions and navigation."
+        },
+        "compelem.highlight.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the HTML / component / directive syntax highlighting inside h`` templates. CSS is colored inside css`...` / styleSheet`...` / insertStyleSheet`...` backticks and inside style=\"\" attributes of h`` tags. CSS tokenization supports compound selectors, pseudo-classes/elements, at-rules, functions, colors, units, and ${...} interpolations."
+        }
+      }
+    },
+    "snippets": [
+      {
+        "language": "typescript",
+        "path": "./snippets/ts.json"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^18.0.0",
+    "@types/vscode": "^1.70.0",
+    "typescript": "^5.0.0"
+  }
+}
