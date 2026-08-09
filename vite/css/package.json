@@ -24,8 +24,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.copyFileSync('package.json','dist/package.json');fs.copyFileSync('README.md','dist/README.md')\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "prepublishOnly": "npm run build"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
     "compelem": ">=0.26.0",
