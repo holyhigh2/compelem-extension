@@ -67,5 +67,25 @@ templates of a component's `render()` function.
   files.
 - For cross-file lookups, it falls back to VS Code's workspace symbol search.
 
+### 7. HTML comment toggling
+Inside an `h\`\`` template, `Ctrl+/` normally inserts a JS line comment (`//`).
+This extension already binds `Ctrl+/` (`Cmd+/` on macOS, TypeScript /
+TypeScript React files only) to `compelem.toggleComment`, which toggles an
+HTML comment (`<!-- ... -->`) instead — works out of the box. To override:
+
+```json
+{
+  "key": "ctrl+/",
+  "command": "compelem.toggleComment",
+  "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
+}
+```
+
+- No selection: the caret's line is wrapped as `<!-- ... -->` (press again to
+  unwrap).
+- With a selection: the selected text is wrapped as `<!-- ... -->` (multi-line
+  selections wrap across lines; press again to unwrap).
+- Code outside templates keeps VS Code's native `//` comment behavior.
+
 ## License
 [Copyright (c) 2026 holyhigh2](./LICENSE)

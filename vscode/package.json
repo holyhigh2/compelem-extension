@@ -34,6 +34,18 @@
         "command": "compelem.formatTemplates",
         "title": "Compelem: Format h`` templates",
         "icon": "resources/icon-16.png"
+      },
+      {
+        "command": "compelem.toggleComment",
+        "title": "Compelem: Toggle HTML comment in h`` templates"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "compelem.toggleComment",
+        "key": "ctrl+/",
+        "mac": "cmd+/",
+        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
       }
     ],
     "grammars": [

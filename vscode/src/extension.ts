@@ -8,6 +8,7 @@ import {
 } from "./highlight";
 import { getFoldingProvider } from "./folding";
 import { getFormatProvider, computeTemplateEdits } from "./format";
+import { toggleHtmlComment } from "./htmlComment";
 import { getCompletionProvider } from "./completion";
 import { getDefinitionProvider } from "./definition";
 import { registerAutoClose } from "./autoClose";
@@ -123,6 +124,20 @@ export function activate(context: vscode.ExtensionContext): void {
       we.set(editor.document.uri, edits);
       await vscode.workspace.applyEdit(we);
     })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerTextEditorCommand(
+      "compelem.toggleComment",
+      (editor) => {
+        // HTML comment toggle inside h`` templates. Anything outside a
+        // template falls through to the built-in line comment (Ctrl+/),
+        // so non-template code keeps native behavior.
+        if (!toggleHtmlComment(editor)) {
+          void vscode.commands.executeCommand("editor.action.commentLine");
+        }
+      }
+    )
   );
 
   context.subscriptions.push(

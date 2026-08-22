@@ -52,5 +52,23 @@
 - 按住 Ctrl 并点击 CSS 类可在样式文件中找到其 `.class` 选择器。
 - 对于跨文件查找，会回退到 VS Code 的工作区符号搜索。
 
+### 7. HTML 注释切换
+在 `h\`\`` 模板内，`Ctrl+/` 默认插入的是 JS 行注释（`//`）。本扩展已将
+`Ctrl+/`（macOS 为 `Cmd+/`，仅限 TypeScript / TypeScript React 文件）绑定到
+命令 `compelem.toggleComment`，改为 HTML 注释（`<!-- ... -->`），开箱即用。
+如需调整，可在 `keybindings.json` 覆盖：
+
+```json
+{
+  "key": "ctrl+/",
+  "command": "compelem.toggleComment",
+  "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
+}
+```
+
+- 未选择文本：将光标所在行包裹为 `<!-- ... -->`（再次按下取消）。
+- 已选择文本：将选中内容包裹为 `<!-- ... -->`（多行时跨行包裹；再次按下取消）。
+- 模板以外的代码保持 VS Code 原生的 `//` 注释行为。
+
 ## 许可证
 [Copyright (c) 2026 holyhigh2](./LICENSE)
