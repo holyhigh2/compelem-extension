@@ -54,9 +54,10 @@
 
 ### 7. HTML 注释切换
 在 `h\`\`` 模板内，`Ctrl+/` 默认插入的是 JS 行注释（`//`）。本扩展已将
-`Ctrl+/`（macOS 为 `Cmd+/`，仅限 TypeScript / TypeScript React 文件）绑定到
-命令 `compelem.toggleComment`，改为 HTML 注释（`<!-- ... -->`），开箱即用。
-如需调整，可在 `keybindings.json` 覆盖：
+`Ctrl+/`（macOS 为 `Cmd+/`）与 `Ctrl+Shift+/`（macOS 为 `Cmd+Shift+/`）
+绑定到命令 `compelem.toggleComment` / `compelem.toggleBlockComment`（仅限
+TypeScript / TypeScript React 文件），改为 HTML 注释，开箱即用。如需
+调整，可在 `keybindings.json` 覆盖：
 
 ```json
 {
@@ -66,9 +67,12 @@
 }
 ```
 
-- 未选择文本：将光标所在行包裹为 `<!-- ... -->`（再次按下取消）。
-- 已选择文本：将选中内容包裹为 `<!-- ... -->`（多行时跨行包裹；再次按下取消）。
-- 模板以外的代码保持 VS Code 原生的 `//` 注释行为。
+- 行注释（`Ctrl+/`）：未选择文本时，将光标所在行包裹为 `<!-- ... -->`
+  （再次按下取消）；选择了文本时，对选区覆盖的**每一行**逐行包裹
+  （保留各行缩进），已注释的行取消。
+- 块注释（`Ctrl+Shift+/`）：将选中内容整体包裹为 `<!-- ... -->`
+  （多行时跨行包裹；再次按下取消）；无选区时插入空的 `<!--  -->`。
+- 模板以外的代码保持 VS Code 原生的 `//` / `/* */` 注释行为。
 
 ## 许可证
 [Copyright (c) 2026 holyhigh2](./LICENSE)

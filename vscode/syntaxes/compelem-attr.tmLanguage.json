@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "scopeName": "text.html.compelem.attribute",
-  "comment": "Colors `${ ... }` interpolations inside a compelem h`` template with the default TypeScript coloring, so they never inherit the HTML attribute-value (string) color. Covers ${...} in attribute names, attribute values (quoted) and text. Applies both in the source.ts context and in the embedded html grammar context (via embeddedLanguages, h`` content is mapped to `html`).",
-  "injectionSelector": "L:meta.embedded.block.compelem-html",
+  "comment": "Colors `${ ... }` interpolations inside a compelem h`` template with the default TypeScript coloring, so they never inherit the HTML attribute-value (string) color. Covers ${...} in attribute names, attribute values (quoted) and text. Applies both in the source.ts context and in the embedded html grammar context (via embeddedLanguages, h`` content is mapped to `html`). The `-comment` exclusion keeps ${...} inside `<!-- ... -->` comment-colored (grayed out) instead of TS-colored.",
+  "injectionSelector": "L:meta.embedded.block.compelem-html -comment",
   "injectTo": [
     "source.ts",
     "source.tsx",

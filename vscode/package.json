@@ -38,6 +38,10 @@
       {
         "command": "compelem.toggleComment",
         "title": "Compelem: Toggle HTML comment in h`` templates"
+      },
+      {
+        "command": "compelem.toggleBlockComment",
+        "title": "Compelem: Toggle HTML block comment in h`` templates"
       }
     ],
     "keybindings": [
@@ -45,6 +49,12 @@
         "command": "compelem.toggleComment",
         "key": "ctrl+/",
         "mac": "cmd+/",
+        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
+      },
+      {
+        "command": "compelem.toggleBlockComment",
+        "key": "ctrl+shift+/",
+        "mac": "cmd+shift+/",
         "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
       }
     ],
@@ -88,6 +98,11 @@
           "type": "string",
           "default": "#3a86ff",
           "description": "Color used to highlight the paired tag when the cursor is on a tag inside h`` templates."
+        },
+        "compelem.colors.htmlComment": {
+          "type": "string",
+          "default": "#6a737d",
+          "description": "Color forced onto everything inside `<!-- ... -->` HTML comments in h`` templates. Overrides TypeScript semantic highlighting that would otherwise recolor identifiers (functions / properties) inside the comment."
         },
         "compelem.completion.components": {
           "type": "boolean",

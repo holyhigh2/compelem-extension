@@ -5,6 +5,7 @@ export interface CompelemConfig {
   colors: {
     directiveFunction: string;
     tagMatch: string;
+    htmlComment: string;
   };
   completion: {
     components: boolean;
@@ -78,6 +79,7 @@ export function getConfig(): CompelemConfig {
     colors: {
       directiveFunction: c.get<string>("colors.directiveFunction", "#e5c07b"),
       tagMatch: c.get<string>("colors.tagMatch", "#3a86ff"),
+      htmlComment: c.get<string>("colors.htmlComment", "#6a737d"),
     },
     completion: {
       components: c.get<boolean>("completion.components", true),

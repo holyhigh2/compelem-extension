@@ -504,6 +504,30 @@ export function isInsideHtmlComment(
   return false;
 }
 
+/**
+ * Every HTML comment (`<!-- ... -->`, markers included) inside a template
+ * range. An unterminated comment extends to the end of the range.
+ */
+export function findHtmlCommentRanges(
+  text: string,
+  range: TemplateRange
+): TemplateRange[] {
+  const out: TemplateRange[] = [];
+  let i = range.start;
+  while (i < range.end) {
+    const s = text.indexOf("<!--", i);
+    if (s < 0 || s >= range.end) break;
+    const e = text.indexOf("-->", s + 4);
+    if (e < 0 || e >= range.end) {
+      out.push({ start: s, end: range.end });
+      break;
+    }
+    out.push({ start: s, end: e + 3 });
+    i = e + 3;
+  }
+  return out;
+}
+
 
 /**
  * Locate every template literal (any `` ` `` pair) in the source, not just the

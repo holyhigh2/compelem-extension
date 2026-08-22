@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
 import { getConfig } from "./config";
 import {
+  findHtmlCommentRanges,
   findTemplateRanges,
+  isInsideHtmlComment,
   matchTagPairs,
   pairContainingTag,
   tokenizeTags,
@@ -11,6 +13,7 @@ import { docRangeAt, escapeRegExp } from "./utils";
 
 let tagMatchDeco: vscode.TextEditorDecorationType | null = null;
 let directiveDeco: vscode.TextEditorDecorationType | null = null;
+let commentDeco: vscode.TextEditorDecorationType | null = null;
 
 function makeDeco(color: string): vscode.TextEditorDecorationType {
   return vscode.window.createTextEditorDecorationType({ color });
@@ -40,16 +43,21 @@ export function refreshHighlightStyles(): void {
     color: cfg.colors.tagMatch,
   });
   directiveDeco = makeDeco(cfg.colors.directiveFunction);
+  // HTML comments are re-colored (forced to the comment color) because the
+  // TypeScript language server emits semantic tokens for the ${...} inside
+  // them, which would otherwise override the grammar's comment color.
+  commentDeco = makeDeco(cfg.colors.htmlComment);
 }
 
 function disposeDecorationTypes(): void {
   if (tagMatchDeco) tagMatchDeco.dispose();
   if (directiveDeco) directiveDeco.dispose();
-  tagMatchDeco = directiveDeco = null;
+  if (commentDeco) commentDeco.dispose();
+  tagMatchDeco = directiveDeco = commentDeco = null;
 }
 
 /** Matches a directive function call, e.g. `forEach(`, `show(`, `ifTrue(`. */
-function collectDirectiveRanges(
+export function collectDirectiveRanges(
   doc: vscode.TextDocument,
   range: TemplateRange,
   names: string[]
@@ -65,6 +73,10 @@ function collectDirectiveRanges(
     let m: RegExpExecArray | null;
     while ((m = re.exec(seg)) !== null) {
       const abs = range.start + m.index + m[1].length;
+      // Never recolor directive names inside HTML comments — the grammar
+      // renders everything between `<!-- ... -->` as comment (gray), and the
+      // decoration must not override that.
+      if (isInsideHtmlComment(text, range, abs)) continue;
       out.push(docRangeAt(doc, abs, name.length));
     }
   }
@@ -72,7 +84,7 @@ function collectDirectiveRanges(
 }
 
 export function applyHighlight(editor: vscode.TextEditor): void {
-  if (!directiveDeco || !tagMatchDeco) {
+  if (!directiveDeco || !tagMatchDeco || !commentDeco) {
     refreshHighlightStyles();
   }
   const doc = editor.document;
@@ -81,6 +93,7 @@ export function applyHighlight(editor: vscode.TextEditor): void {
 
   const clear = (): void => {
     directiveDeco && editor.setDecorations(directiveDeco, []);
+    commentDeco && editor.setDecorations(commentDeco, []);
   };
   clear();
 
@@ -90,14 +103,21 @@ export function applyHighlight(editor: vscode.TextEditor): void {
   // keep a custom color. Tags, attributes and attribute values now inherit
   // VSCode's default HTML theme colors through the grammar (text.html.derivative).
   const directiveRanges: vscode.Range[] = [];
+  const commentRanges: vscode.Range[] = [];
 
   for (const range of findTemplateRanges(text)) {
     directiveRanges.push(
       ...collectDirectiveRanges(doc, range, cfg.directives.functions)
     );
+    // Force every HTML comment to the comment color (semantic tokens from the
+    // TS language server would otherwise recolor identifiers inside it).
+    for (const c of findHtmlCommentRanges(text, range)) {
+      commentRanges.push(docRangeAt(doc, c.start, c.end - c.start));
+    }
   }
 
   if (directiveDeco) editor.setDecorations(directiveDeco, directiveRanges);
+  if (commentDeco) editor.setDecorations(commentDeco, commentRanges);
 }
 
 /** Highlight only the matching tag pair (tag names) for the current cursor. */

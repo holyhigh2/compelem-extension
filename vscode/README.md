@@ -69,9 +69,10 @@ templates of a component's `render()` function.
 
 ### 7. HTML comment toggling
 Inside an `h\`\`` template, `Ctrl+/` normally inserts a JS line comment (`//`).
-This extension already binds `Ctrl+/` (`Cmd+/` on macOS, TypeScript /
-TypeScript React files only) to `compelem.toggleComment`, which toggles an
-HTML comment (`<!-- ... -->`) instead — works out of the box. To override:
+This extension already binds `Ctrl+/` (`Cmd+/` on macOS) to
+`compelem.toggleComment` and `Ctrl+Shift+/` (`Cmd+Shift+/` on macOS) to
+`compelem.toggleBlockComment` (TypeScript / TypeScript React files only),
+toggling HTML comments instead — works out of the box. To override:
 
 ```json
 {
@@ -81,11 +82,14 @@ HTML comment (`<!-- ... -->`) instead — works out of the box. To override:
 }
 ```
 
-- No selection: the caret's line is wrapped as `<!-- ... -->` (press again to
-  unwrap).
-- With a selection: the selected text is wrapped as `<!-- ... -->` (multi-line
-  selections wrap across lines; press again to unwrap).
-- Code outside templates keeps VS Code's native `//` comment behavior.
+- Line comment (`Ctrl+/`): with no selection, the caret's line is wrapped as
+  `<!-- ... -->` (press again to unwrap). With a selection, **each** covered
+  line is wrapped individually (indentation kept); already-commented lines are
+  unwrapped.
+- Block comment (`Ctrl+Shift+/`): the whole selection is wrapped as
+  `<!-- ... -->` (multi-line selections wrap across lines; press again to
+  unwrap). With no selection, an empty `<!--  -->` is inserted.
+- Code outside templates keeps VS Code's native `//` / `/* */` behavior.
 
 ## License
 [Copyright (c) 2026 holyhigh2](./LICENSE)
