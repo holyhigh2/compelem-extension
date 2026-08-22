@@ -21,7 +21,7 @@ templates of a component's `render()` function.
 - Right-click formatting of the HTML markup template inside `` `h`...` ``
   functions is supported.
 - Long tags are broken into one attribute per line; short elements
-  (e.g. `<span>Hello</span>`) stay on a single line. The result is idempotent.
+  (e.g. `<span>Hello</span>`) stay on a single line.
 - When you want to keep the built-in TypeScript formatter as the default
   document formatter, you can use the `Compelem: Format `h`...` templates`
   command.
@@ -35,6 +35,20 @@ templates of a component's `render()` function.
   properties inherited via `extends` (e.g. `color` / `size` / `disabled` from a
   base class) — and shows their type, default value, and `@attrs`
   documentation.
+- In any tag's attribute area, **global HTML attributes** are suggested:
+  `class / style / name / id / title / hidden / tabindex / role / aria-label /
+  aria-hidden / lang / dir / slot` and `data-*` (accepting inserts `class=""`
+  with the caret between the quotes).
+- Typing `@` on a tag suggests **event names**: native tags get their
+  tag-specific events (`<slot>` → `slotchange`, `<input>` → `input` / `change`,
+  `<form>` → `submit`, ...), component tags additionally get their `@emits`
+  events. Only the event name is inserted, so modifiers can follow.
+- Typing `.` after an event suggests **event modifiers** (`self / stop /
+  prevent / once / capture / passive / left / right / middle / ctrl / alt /
+  shift / meta / esc / debounce / throttle`), chainable (`@click.stop.self`)
+  with used modifiers de-duplicated.
+- Typing `=` after an event inserts the handler reference
+  (`@click=` → `@click="${this.onClick}"`, modifiers never leak into the name).
 - Typing an opening tag like `<div>` automatically inserts `</div>` and moves
   the cursor inside the element.
 - Typing `<xx propname=` on a component tag automatically inserts
@@ -43,20 +57,35 @@ templates of a component's `render()` function.
   tag-directive snippet such as `${show(this.visible)}`; inside `${ ... }`,
   text directives (`forEach / when / ifTrue / ifElse / slot`) are suggested
   instead.
+- Typing `@` outside templates suggests **decorators**: `@computed / @watch /
+  @query / @tag / @prop / @csscope`, with auto-completion on acceptance.
 
 ### 4. Snippets
 - `render` → generates a `render()` that returns an `` `h`...` `` function
   template containing a root `<div>`.
 - `@watch` → generates an empty `@watch(...)` method.
 - `@computed` → generates an empty `@computed` getter.
+- `@csscope` → generates an `@csscope(Csscope.INNER)` static getter template.
 
 ### 5. Diagnostics
 - The `ref` attribute must be an interpolation of a `createRef` member, e.g.
   `ref="${this.xxRef}"`.
 - The `.xx` directive attribute is only allowed on `l-xx` or PascalCase
-  components (e.g. `<l-input .value="${this.xx}">`).
+  components (e.g. `<l-input .value="${this.xx}">`); `.xx` on `<slot>` is
+  valid.
 - The `.native` event modifier is only allowed on `l-xx` components;
   `<div @click.native="...">` is flagged as an error.
+- The same directive (`show / bind / classes ...`) may only appear once per
+  element.
+- Decorator placement: `@csscope` only on static getters, `@watch` only on
+  methods, `@computed` only on non-static getters, `@emits` / `@tag` only on
+  classes.
+- Event names passed to `this.emit(...)` must be declared in the class'
+  `@emits` decorator (ancestors are merged along the `extends` chain; classes
+  without any `@emits` on the chain are not checked).
+- `@event="${this.onXxx}"` values must be function references (method,
+  arrow-function field, or `function` field) — missing members and non-function
+  members are flagged.
 
 ### 6. Navigation
 - Hold Ctrl and click a component tag (`l-xx` / PascalCase) to jump to its

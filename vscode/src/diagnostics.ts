@@ -60,9 +60,19 @@ function isFunctionMember(text: string, member: string): boolean {
  */
 function handlerStatus(text: string, member: string): string {
   if (isFunctionMember(text, member)) return "ok";
-  // A field declaration (`onClick = ...`) that is not a function.
-  const fieldRe = new RegExp("\\b" + escapeRegExp(member) + "\\s*=");
-  return fieldRe.test(text) ? "not-function" : "missing";
+  const id = escapeRegExp(member);
+  // A field declaration: `name = ...`, `name: Type = ...` (typed fields),
+  // `name: Type;` (type-only) or a `@prop`-decorated field.
+  const fieldRe = new RegExp(
+    "\\b" + id + "\\s*(?::\\s*[\\w$<>.\\[\\]|&]+\\s*)?="
+  );
+  const typedRe = new RegExp(
+    "\\b" + id + "\\s*:\\s*[\\w$<>.\\[\\]|&]+\\s*(?:;|$)"
+  );
+  const propRe = new RegExp("@prop\\b[\\s\\S]{0,80}?\\b" + id + "\\b");
+  return fieldRe.test(text) || typedRe.test(text) || propRe.test(text)
+    ? "not-function"
+    : "missing";
 }
 
 /** Run the diagnostics for a document (exported for testing). */

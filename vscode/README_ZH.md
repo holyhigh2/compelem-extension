@@ -27,24 +27,46 @@
 - 在组件标签上输入 `.` 会列出组件的 **props** —— 包括通过 `extends`
   继承而来的属性（例如来自基类的 `color` / `size` / `disabled`）
   ——并显示其类型、默认值以及 `@attrs` 文档
+- 在任意标签的属性区会提示 **通用 HTML 属性**：`class / style / name / id /
+  title / hidden / tabindex / role / aria-label / aria-hidden / lang / dir /
+  slot` 以及 `data-*`（回车插入 `class=""`，光标位于引号之间）
+- 在标签上输入 `@` 会提示**事件名**：普通标签按类型提示专属事件
+  （`<slot>` → `slotchange`，`<input>` → `input` / `change`，`<form>` →
+  `submit` 等），组件标签额外提示其 `@emits` 中声明的事件；选中仅插入事件名，
+  便于继续输入修饰符
+- 在事件后输入 `.` 会提示**事件修饰符**（`self / stop / prevent / once /
+  capture / passive / left / right / middle / ctrl / alt / shift / meta / esc /
+  debounce / throttle`），支持链式书写（`@click.stop.self`），已用修饰符自动去重
+- 事件后输入 `=` 会自动插入处理器引用（`@click=` → `@click="${this.onClick}"`，
+  修饰符不会泄漏进方法名）；`@` 完整绑定也可通过补全一步完成
 - 输入 `<div>` 这类开始标签时会自动插入 `</div>`，并将光标移动到元素内部。
 - 在组件标签上输入`<xx 属性名=` 会自动插入 `"${this.value}"`
 - 在任意标签上输入（`show / bind / classes / styles / model / html`）
   会被建议为标签指令片段，如 `${show(this.visible)}` ；而在 `${ ... }` 内部，则会建议
   文本指令（`forEach / when / ifTrue / ifElse / slot`）
+- 输入 `@`（模板外）会提示**装饰器**：`@computed / @watch / @query / @tag /
+  @prop / @csscope`，选择后自动补全
 
 ### 4. 代码片段
 - `render` → 生成 `render()` 并返回包含根 `<div>` 的 ```h`...` ```函数模板。
 - `@watch` → 生成一个空的 `@watch(...)` 方法。
 - `@computed` → 生成一个空的 `@computed` 取值器。
+- `@csscope` → 生成 `@csscope(Csscope.INNER)` 静态 getter 模板。
 
 ### 5. 诊断
 - `ref` 属性必须是一个 `createRef` 成员的插值，例如
   `ref="${this.xxRef}"`
 - `.xx` 指令属性只允许用于 `l-xx` 或 PascalCase 组件（例如
-  `<l-input .value="${this.xx}">`）
+  `<l-input .value="${this.xx}">`）；`<slot>` 上的 `.xx` 是合法的
 - `.native` 事件修饰符仅允许用于 `l-xx` 组件；`<div
   @click.native="...">` 会被标记错误。
+- 同一指令（`show / bind / classes ...`）在每个元素上只能出现一次
+- 装饰器位置校验：`@csscope` 只能用于静态 getter，`@watch` 只能用于方法，
+  `@computed` 只能用于非静态 getter，`@emits` / `@tag` 只能用于类
+- `this.emit(...)` 的事件名必须已在当前类的 `@emits` 中声明（沿 `extends`
+  继承链合并祖先声明；整条链都没有 `@emits` 时不校验）
+- `@event="${this.onXxx}"` 的值必须是函数引用（方法 / 箭头函数字段 /
+  `function` 字段），成员缺失或非函数都会被标记
 
 ### 6. 导航
 - 按住 Ctrl 并点击组件标签（`l-xx` / PascalCase）可跳转到其 `@tag` 类定义。
