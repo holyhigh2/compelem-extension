@@ -255,6 +255,36 @@ function handleAutoInsertAttrQuotes(
     if (/^\s*["']/.test(afterEquals) || /^\s*\$\{/.test(afterEquals)) return;
   }
 
+  // `@` event bindings get a function-reference interpolation
+  // (`@click=` → `@click="${this.onClick}"`); any other attr gets `""`.
+  if (attr.prefix === "@") {
+    // The handler name derives from the EVENT only — strip every modifier
+    // (`@click.stop.self` → `click` → `onClick`), not just `.native`.
+    const base = attr.key.split(".")[0];
+    const methodName = "on" + base.charAt(0).toUpperCase() + base.slice(1);
+    const insertText = '"${this.' + methodName + '}"';
+    debug(`inserting event handler "${insertText}" at offset ${offset + 1}`);
+    const insertPos = doc.positionAt(offset + 1);
+    void active
+      .edit(
+        (builder) => {
+          builder.insert(insertPos, insertText);
+        },
+        { undoStopBefore: false, undoStopAfter: false }
+      )
+      .then((applied) => {
+        if (!applied) return;
+        // `"${this.` is 9 chars (offset+1..+8), the method name starts at
+        // offset+9 — select it so the user can type a different handler.
+        const startPos = active.document.positionAt(offset + 9);
+        const endPos = active.document.positionAt(
+          offset + 9 + methodName.length
+        );
+        active.selection = new vscode.Selection(startPos, endPos);
+      });
+    return;
+  }
+
   const insertText = '""';
   debug(`inserting "${insertText}" at offset ${offset + 1}`);
   const insertPos = doc.positionAt(offset + 1);

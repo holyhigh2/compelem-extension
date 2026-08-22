@@ -217,6 +217,194 @@ function atIsInComment(upto: string, atPos: number): boolean {
   return before.includes("//"); // inside a // line comment
 }
 
+/** Events valid on any element (`@click`, `@change`, ...). */
+const COMMON_EVENTS = [
+  "click",
+  "dblclick",
+  "contextmenu",
+  "mousedown",
+  "mouseup",
+  "mousemove",
+  "mouseenter",
+  "mouseleave",
+  "mouseover",
+  "mouseout",
+  "focus",
+  "blur",
+  "focusin",
+  "focusout",
+  "keydown",
+  "keyup",
+  "keypress",
+  "input",
+  "change",
+  "select",
+  "submit",
+  "reset",
+  "scroll",
+  "wheel",
+  "copy",
+  "cut",
+  "paste",
+  "drag",
+  "dragstart",
+  "dragend",
+  "dragover",
+  "dragenter",
+  "dragleave",
+  "drop",
+  "touchstart",
+  "touchend",
+  "touchmove",
+  "pointerdown",
+  "pointerup",
+  "pointermove",
+  "pointerenter",
+  "pointerleave",
+  "compositionstart",
+  "compositionupdate",
+  "compositionend",
+  "load",
+  "error",
+  "abort",
+];
+
+/** Extra events that make sense on a specific tag (beyond the common ones). */
+const TAG_EVENTS: Record<string, string[]> = {
+  slot: ["slotchange"],
+  input: ["input", "change"],
+  textarea: ["input", "change"],
+  select: ["change"],
+  form: ["submit", "reset"],
+  button: ["click"],
+  a: ["click"],
+  img: ["load", "error"],
+  video: ["play", "pause", "ended", "timeupdate", "loadedmetadata", "volumechange", "canplay", "waiting"],
+  audio: ["play", "pause", "ended", "timeupdate", "loadedmetadata", "volumechange", "canplay", "waiting"],
+  details: ["toggle"],
+};
+
+/**
+ * Global HTML attributes offered on every tag. `snippet` is what gets
+ * inserted (tab stop 1 = value, caret between the quotes). `data-*` is a
+ * special entry with a name placeholder.
+ */
+const GLOBAL_ATTRS: { name: string; snippet: string }[] = [
+  { name: "class", snippet: 'class="${1}"' },
+  { name: "style", snippet: 'style="${1}"' },
+  { name: "name", snippet: 'name="${1}"' },
+  { name: "id", snippet: 'id="${1}"' },
+  { name: "title", snippet: 'title="${1}"' },
+  { name: "hidden", snippet: "hidden" },
+  { name: "tabindex", snippet: 'tabindex="${1}"' },
+  { name: "role", snippet: 'role="${1}"' },
+  { name: "aria-label", snippet: 'aria-label="${1}"' },
+  { name: "aria-hidden", snippet: 'aria-hidden="${1}"' },
+  { name: "lang", snippet: 'lang="${1}"' },
+  { name: "dir", snippet: 'dir="${1}"' },
+  { name: "slot", snippet: 'slot="${1}"' },
+  { name: "data-*", snippet: 'data-${1:name}="${2}"' },
+];
+
+/** Event modifiers suggested after `@event.` (chainable: @click.stop.self). */
+const EVENT_MODIFIERS = [
+  "self",
+  "stop",
+  "prevent",
+  "once",
+  "capture",
+  "passive",
+  "left",
+  "right",
+  "middle",
+  "ctrl",
+  "alt",
+  "shift",
+  "meta",
+  "esc",
+  "debounce",
+  "throttle",
+];
+
+/**
+ * Completion items for `@event` bindings on a tag: the tag's specific events
+ * first (plus the component's `@emits` events), then the common events.
+ */
+export function buildEventItems(
+  tagName: string,
+  entered: string,
+  replaceRange: vscode.Range,
+  componentEmits: string[] = []
+): vscode.CompletionItem[] {
+  const seen = new Set<string>();
+  const items: vscode.CompletionItem[] = [];
+  const push = (name: string, detail: string, order: string): void => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const item = new vscode.CompletionItem(
+      "@" + name,
+      vscode.CompletionItemKind.Event
+    );
+    item.detail = detail;
+    // Insert only the event name (`@click`) so modifiers can be chained
+    // afterwards (`@click.stop`); typing `=` then auto-inserts the handler.
+    item.insertText = "@" + name;
+    item.range = replaceRange;
+    item.filterText = "@" + name;
+    item.sortText = order;
+    items.push(item);
+  };
+  for (const e of TAG_EVENTS[tagName.toLowerCase()] || []) {
+    if (!entered || e.startsWith(entered)) push(e, "event", "0");
+  }
+  for (const e of componentEmits) {
+    if (!entered || e.startsWith(entered)) push(e, "component event", "1");
+  }
+  for (const e of COMMON_EVENTS) {
+    if (!entered || e.startsWith(entered)) push(e, "event", "2");
+  }
+  return items;
+}
+
+/**
+ * `@` inside an h`` template: suggest event names when the caret is on a tag's
+ * attribute area. Component tags additionally get their `@emits` events.
+ * Returns undefined when the caret is not inside a tag (no event suggestions).
+ */
+function buildTagEventItems(
+  text: string,
+  offset: number,
+  position: vscode.Position,
+  entered: string,
+  atIdx: number
+): vscode.CompletionItem[] | undefined {
+  const ranges = findTemplateRanges(text);
+  const range = ranges.find((r) => offset >= r.start && offset <= r.end + 1);
+  if (!range) return undefined;
+  // `atIdx` is a character (column) offset within the line; tokenizeTags
+  // works on absolute document offsets — convert first.
+  const atOffset = offset - (position.character - atIdx);
+  const tags = tokenizeTags(text, range);
+  const tag = tags.find(
+    (t) =>
+      t.kind === "open" &&
+      atOffset >= t.nameEnd &&
+      atOffset <= t.tagEnd &&
+      text[atOffset] === "@"
+  );
+  if (!tag) return undefined;
+  const replaceRange = new vscode.Range(
+    new vscode.Position(position.line, atIdx),
+    position
+  );
+  let componentEmits: string[] = [];
+  if (isComponentTag(getConfig(), tag.name)) {
+    const info = componentIndex.getByTag(tag.name);
+    if (info && info[0]) componentEmits = info[0].emits || [];
+  }
+  return buildEventItems(tag.name, entered, replaceRange, componentEmits);
+}
+
 function buildDecoratorItems(
   doc: vscode.TextDocument,
   position: vscode.Position,
@@ -352,23 +540,76 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
       const lineText = doc.lineAt(position.line).text;
       const upto = lineText.slice(0, position.character);
 
-      // --- decorator completion: @computed / @watch / @query / @tag / @prop
-      // Works anywhere in a TS file (class declarations are outside h``
-      // templates), so it runs before the template-area checks below.
+      // --- `@` handling: decorators outside templates, event names inside
+      const ranges = findTemplateRanges(text);
       const decMatch = /(?:^|[^\w])(@)([a-zA-Z_][\w$]*)?$/.exec(upto);
       if (decMatch) {
         const atIdx = decMatch.index + decMatch[1].length;
         if (!atIsInComment(upto, atIdx)) {
-          return buildDecoratorItems(
-            doc,
-            position,
-            decMatch[2] || "",
-            atIdx
+          const inTemplate = ranges.some(
+            (r) => offset >= r.start && offset <= r.end + 1
           );
+          if (inTemplate) {
+            // Inside an h`` template: `@` on a tag starts an event binding
+            // (`@click`, `@change`, ...), never a decorator.
+            if (cfg.completion.events) {
+              const evs = buildTagEventItems(
+                text,
+                offset,
+                position,
+                decMatch[2] || "",
+                atIdx
+              );
+              if (evs) return evs;
+            }
+          } else {
+            return buildDecoratorItems(
+              doc,
+              position,
+              decMatch[2] || "",
+              atIdx
+            );
+          }
         }
       }
 
-      const ranges = findTemplateRanges(text);
+      // --- event modifiers: `@click.` → .stop/.self/... (chainable) --------
+      if (cfg.completion.events) {
+        const modMatch =
+          /(?:^|[^\w])@([A-Za-z][\w-]*)((?:\.[\w-]*)*\.)$/.exec(upto);
+        if (modMatch) {
+          const inTemplate = ranges.some(
+            (r) => offset >= r.start && offset <= r.end + 1
+          );
+          if (inTemplate) {
+            const used = modMatch[2].split(".").filter(Boolean);
+            const lastDot = upto.lastIndexOf(".");
+            // Range covers the dot the user already typed (and any partial
+            // modifier text), so inserting `.stop` yields `@click.stop`
+            // instead of `@click..stop`.
+            const replaceRange = new vscode.Range(
+              new vscode.Position(position.line, lastDot),
+              position
+            );
+            const items: vscode.CompletionItem[] = [];
+            for (const mod of EVENT_MODIFIERS) {
+              if (used.includes(mod)) continue;
+              const item = new vscode.CompletionItem(
+                "." + mod,
+                vscode.CompletionItemKind.Property
+              );
+              item.detail = "event modifier";
+              item.insertText = "." + mod;
+              item.range = replaceRange;
+              item.filterText = "." + mod;
+              item.sortText = "0";
+              items.push(item);
+            }
+            if (items.length) return items;
+          }
+        }
+      }
+
       const inTemplate = ranges.some(
         (r) => offset >= r.start && offset <= r.end + 1
       );
@@ -469,6 +710,25 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
             item.range = replaceRange;
             item.sortText = "0"; // prioritize over built-in TS completions
             item.additionalTextEdits = buildImportEdits(doc, [fn]);
+            items.push(item);
+          }
+
+          // Global HTML attributes (offered on every tag, incl. components).
+          const entered = tokMatch ? tokMatch[1] : "";
+          for (const g of GLOBAL_ATTRS) {
+            if (entered && !g.name.startsWith(entered)) continue;
+            const item = new vscode.CompletionItem(
+              g.name,
+              vscode.CompletionItemKind.Property
+            );
+            item.detail = "html global attribute";
+            // Insert `class=""` with the caret between the quotes.
+            // (plain string concat — `${1}` must stay literal, not a JS
+            // template interpolation)
+            item.insertText = new vscode.SnippetString(g.snippet);
+            item.range = replaceRange;
+            item.filterText = g.name;
+            item.sortText = "2"; // after directives (0)
             items.push(item);
           }
           return items;

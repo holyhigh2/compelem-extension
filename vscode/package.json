@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
@@ -114,6 +114,11 @@
           "default": true,
           "description": "Whether to suggest compelem directives. Element directives (show/bind/classes/styles/model/html) are suggested on HTML tags; text directives (forEach/when/ifTrue/ifElse/slot) are suggested inside ${} interpolations."
         },
+        "compelem.completion.events": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether typing @ on a tag inside h`` templates suggests event names (tag-specific events like slotchange/input/change, plus component @emits events when indexed)."
+        },
         "compelem.completion.pascalCase": {
           "type": "boolean",
           "default": true,
@@ -168,6 +173,11 @@
           "type": "boolean",
           "default": true,
           "description": "Check that event names passed to this.emit(...) are declared in the class' @emits decorator (classes without @emits are not checked)."
+        },
+        "compelem.diagnostics.rules.eventHandler": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that @event handler values are function references (e.g. @click=\"${this.onClick}\" where onClick is a method or arrow-function field)."
         },
         "compelem.diagnostics.severity": {
           "type": "object",

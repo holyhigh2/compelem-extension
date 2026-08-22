@@ -19,6 +19,8 @@ export interface ComponentInfo {
   classDef: vscode.Position;
   /** Public props declared on the component class itself. */
   props: PropInfo[];
+  /** Event names declared in the component's `@emits(...)` decorator. */
+  emits: string[];
   /** Name of the base class (`class X extends Base`), when present. */
   superName?: string;
 }
@@ -88,6 +90,25 @@ function skipParen(text: string, i: number): number {
     }
   }
   return text.length;
+}
+
+/**
+ * Event names declared in a component's `@emits(...)` decorator (the decorator
+ * sits just before the `export class <className>` declaration, possibly after
+ * `@tag(...)`). Names may be identifiers or string literals.
+ */
+export function extractEmits(text: string, className: string): string[] {
+  const re = new RegExp(
+    "@emits\\s*\\(([^)]*)\\)[\\s\\S]{0,600}?export\\s+(?:default\\s+)?class\\s+" +
+      escapeRegExp(className) +
+      "\\b"
+  );
+  const m = re.exec(text);
+  if (!m) return [];
+  return m[1]
+    .split(",")
+    .map((t) => t.trim().replace(/^['"]|['"]$/g, ""))
+    .filter(Boolean);
 }
 
 /**
@@ -386,6 +407,7 @@ export class ComponentIndex {
           decorator: raw.decorator,
           classDef: raw.classDef,
           props,
+          emits: extractEmits(text, raw.className),
           superName: decls.get(raw.className)?.superName,
         };
         infos.push(info);

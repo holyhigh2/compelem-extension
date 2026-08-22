@@ -38,6 +38,33 @@ function push(
   diags.push(new vscode.Diagnostic(range, message, severity));
 }
 
+/**
+ * Whether a class member is a function reference: a method (`onClick(...)`),
+ * an arrow-function field (`onClick = (...) => ...` / `onClick = fn => ...`)
+ * or a `function` field (`onClick = function ...`).
+ */
+function isFunctionMember(text: string, member: string): boolean {
+  const re = new RegExp(
+    "\\b" +
+      escapeRegExp(member) +
+      "\\s*(?:\\(|=\\s*(?:\\([^)]*\\)|\\w+)\\s*=>|=\\s*(?:async\\s+)?function\\b)"
+  );
+  return re.test(text);
+}
+
+/**
+ * Status of an event-handler reference `this.<member>`:
+ *  - "ok" — the member exists and is a function;
+ *  - "missing" — no such member declaration;
+ *  - "not-function" — a member exists but is not a function.
+ */
+function handlerStatus(text: string, member: string): string {
+  if (isFunctionMember(text, member)) return "ok";
+  // A field declaration (`onClick = ...`) that is not a function.
+  const fieldRe = new RegExp("\\b" + escapeRegExp(member) + "\\s*=");
+  return fieldRe.test(text) ? "not-function" : "missing";
+}
+
 /** Run the diagnostics for a document (exported for testing). */
 export function runDiagnostics(doc: vscode.TextDocument): void {
   const cfg = getConfig();
@@ -114,6 +141,31 @@ export function runDiagnostics(doc: vscode.TextDocument): void {
             docRangeAt(doc, a.start, a.keyStart - a.start + a.key.length),
             `".native" event modifier is only allowed on l-xx components`
           );
+        }
+
+        // D6: @event handler values must be function references
+        // (`@click="${this.onClick}"`) — the referenced member must exist and
+        // be a method / arrow-function / function field.
+        if (
+          a.prefix === "@" &&
+          cfg.diagnostics.rules.eventHandler
+        ) {
+          const m = /^\$\{\s*this\.\s*([\w$]+)\s*\}$/.exec(a.value);
+          if (m) {
+            const member = m[1];
+            const status = handlerStatus(text, member);
+            if (status !== "ok") {
+              const range = docRangeAt(doc, a.start, Math.max(0, a.end - a.start));
+              push(
+                diags,
+                sevError,
+                range,
+                status === "missing"
+                  ? `Event handler "this.${member}" was not found in this file`
+                  : `Event handler "this.${member}" must be a function reference`
+              );
+            }
+          }
         }
       }
 

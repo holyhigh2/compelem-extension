@@ -341,6 +341,14 @@ function parseTag(text: string, i: number, end: number): TagResult | null {
     while (j < end && /[\w.:-]/.test(text[j])) j++;
     const keyEnd = j;
     if (keyEnd === keyStart) {
+      if (prefix) {
+        // A bare directive prefix with no key yet (e.g. the user just typed
+        // `@`) — stop the tag right here instead of scanning further (which
+        // could swallow `</div>` as attributes).
+        break;
+      }
+      // A stray character without a prefix (e.g. `/` while typing `<div /`)
+      // — skip it and keep parsing so attributes on the next line work.
       j++;
       continue;
     }

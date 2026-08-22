@@ -10,6 +10,7 @@ export interface CompelemConfig {
   completion: {
     components: boolean;
     directives: boolean;
+    events: boolean;
     pascalCase: boolean;
     autoCloseTags: boolean;
     autoInsertPropValue: boolean;
@@ -24,6 +25,7 @@ export interface CompelemConfig {
       duplicateDirective: boolean;
       decoratorUsage: boolean;
       emitEvents: boolean;
+      eventHandler: boolean;
     };
     severity: { error: vscode.DiagnosticSeverity | null; warning: vscode.DiagnosticSeverity | null };
   };
@@ -91,6 +93,7 @@ export function getConfig(): CompelemConfig {
     completion: {
       components: c.get<boolean>("completion.components", true),
       directives: c.get<boolean>("completion.directives", true),
+      events: c.get<boolean>("completion.events", true),
       pascalCase: c.get<boolean>("completion.pascalCase", true),
       autoCloseTags: c.get<boolean>("completion.autoCloseTags", true),
       autoInsertPropValue: c.get<boolean>(
@@ -120,6 +123,7 @@ export function getConfig(): CompelemConfig {
           true
         ),
         emitEvents: c.get<boolean>("diagnostics.rules.emitEvents", true),
+        eventHandler: c.get<boolean>("diagnostics.rules.eventHandler", true),
       },
       severity: {
         error: toSeverity(rawSeverity.error),
