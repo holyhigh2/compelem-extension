@@ -53,7 +53,8 @@ export function activate(context: vscode.ExtensionContext): void {
       ".",
       " ",
       "$",
-      "{"
+      "{",
+      "@"
     ),
     vscode.languages.registerDefinitionProvider(TS_SELECTOR, getDefinitionProvider())
   );

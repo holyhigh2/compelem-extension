@@ -482,6 +482,28 @@ export function pairContainingTag(
   return best;
 }
 
+/**
+ * True when `offset` lies inside an HTML comment (`<!-- ... -->`) within the
+ * given template range. Unterminated comments (still being typed) cover the
+ * rest of the range.
+ */
+export function isInsideHtmlComment(
+  text: string,
+  range: TemplateRange,
+  offset: number
+): boolean {
+  let i = range.start;
+  while (i < range.end && i <= offset) {
+    const s = text.indexOf("<!--", i);
+    if (s < 0 || s > offset || s >= range.end) return false;
+    const e = text.indexOf("-->", s + 4);
+    if (e < 0 || e >= range.end) return offset >= s;
+    if (offset >= s && offset <= e) return true;
+    i = e + 3;
+  }
+  return false;
+}
+
 
 /**
  * Locate every template literal (any `` ` `` pair) in the source, not just the

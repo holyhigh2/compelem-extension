@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { getConfig, CompelemConfig, isComponentTag } from "./config";
 import { findTemplateRanges, tokenizeTags, TagInfo } from "./htmlParser";
 import { componentIndex } from "./componentIndex";
+import { buildImportEdits } from "./imports";
 
 /**
  * Directives that can be used as directive attributes on HTML elements
@@ -146,6 +147,87 @@ function directiveAttrSnippet(name: string): vscode.SnippetString {
   return new vscode.SnippetString(body);
 }
 
+/**
+ * Compelem decorators offered when the user types `@` in a TypeScript file.
+ * Each entry carries the symbols that must be imported from the compelem
+ * module — the import is injected automatically via `additionalTextEdits`.
+ */
+const DECORATORS: {
+  label: string;
+  snippet: string;
+  imports: string[];
+  detail: string;
+}[] = [
+  {
+    label: "computed",
+    snippet: "@computed\nget ${1:value}() {\n\treturn $2\n}",
+    imports: ["computed"],
+    detail: "compelem computed getter",
+  },
+  {
+    label: "watch",
+    snippet: "@watch('${1:source}')\nwatch${2:Name}() {\n\t$3\n}",
+    imports: ["watch"],
+    detail: "compelem @watch decorated method",
+  },
+  {
+    label: "query",
+    snippet:
+      "@query('${1:className}', QueryCache.ONCE) ${2:queryEl}!: HTMLElement",
+    imports: ["query", "QueryCache"],
+    detail: "compelem @query element (cached once)",
+  },
+  {
+    label: "tag",
+    snippet: "@tag('${1:l-xx}')",
+    imports: ["tag"],
+    detail: "compelem component tag decorator",
+  },
+  {
+    label: "prop",
+    snippet: "@prop ${1:name} = ${2:value}",
+    imports: ["prop"],
+    detail: "compelem @prop field",
+  },
+];
+
+/** True when the `@` at `atPos` sits inside a line or block comment. */
+function atIsInComment(upto: string, atPos: number): boolean {
+  const before = upto.slice(0, atPos);
+  const blockOpen = (before.match(/\/\*/g) || []).length;
+  const blockClose = (before.match(/\*\//g) || []).length;
+  if (blockOpen > blockClose) return true; // inside /* ... */ (may span lines)
+  return before.includes("//"); // inside a // line comment
+}
+
+function buildDecoratorItems(
+  doc: vscode.TextDocument,
+  position: vscode.Position,
+  entered: string,
+  atIdx: number
+): vscode.CompletionItem[] {
+  const items: vscode.CompletionItem[] = [];
+  const replaceRange = new vscode.Range(
+    new vscode.Position(position.line, atIdx),
+    position
+  );
+  for (const d of DECORATORS) {
+    if (entered && !d.label.startsWith(entered)) continue;
+    const item = new vscode.CompletionItem(
+      "@" + d.label,
+      vscode.CompletionItemKind.Method
+    );
+    item.detail = d.detail;
+    item.insertText = new vscode.SnippetString(d.snippet);
+    item.range = replaceRange;
+    item.filterText = "@" + d.label;
+    item.sortText = "0"; // prioritize over built-in TS completions
+    item.additionalTextEdits = buildImportEdits(doc, d.imports);
+    items.push(item);
+  }
+  return items;
+}
+
 function buildComponentItems(
   cfg: CompelemConfig,
   entered: string,
@@ -250,14 +332,30 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
       const offset = doc.offsetAt(position);
       const text = doc.getText();
 
+      const lineText = doc.lineAt(position.line).text;
+      const upto = lineText.slice(0, position.character);
+
+      // --- decorator completion: @computed / @watch / @query / @tag / @prop
+      // Works anywhere in a TS file (class declarations are outside h``
+      // templates), so it runs before the template-area checks below.
+      const decMatch = /(?:^|[^\w])(@)([a-zA-Z_][\w$]*)?$/.exec(upto);
+      if (decMatch) {
+        const atIdx = decMatch.index + decMatch[1].length;
+        if (!atIsInComment(upto, atIdx)) {
+          return buildDecoratorItems(
+            doc,
+            position,
+            decMatch[2] || "",
+            atIdx
+          );
+        }
+      }
+
       const ranges = findTemplateRanges(text);
       const inTemplate = ranges.some(
         (r) => offset >= r.start && offset <= r.end + 1
       );
       if (!inTemplate) return undefined;
-
-      const lineText = doc.lineAt(position.line).text;
-      const upto = lineText.slice(0, position.character);
 
       // --- component completion: <l-xx or <Xxxx
       if (cfg.completion.components) {
@@ -299,6 +397,7 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
             item.detail = "compelem directive";
             item.insertText = directiveSnippet(fn);
             item.sortText = "0"; // prioritize over built-in TS completions
+            item.additionalTextEdits = buildImportEdits(doc, [fn]);
             items.push(item);
           }
           return items;
@@ -350,6 +449,7 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
             item.insertText = directiveAttrSnippet(fn);
             item.range = replaceRange;
             item.sortText = "0"; // prioritize over built-in TS completions
+            item.additionalTextEdits = buildImportEdits(doc, [fn]);
             items.push(item);
           }
           return items;

@@ -12,6 +12,7 @@ export interface CompelemConfig {
     pascalCase: boolean;
     autoCloseTags: boolean;
     autoInsertPropValue: boolean;
+    autoInsertAttrQuotes: boolean;
   };
   diagnostics: {
     enabled: boolean;
@@ -87,6 +88,10 @@ export function getConfig(): CompelemConfig {
       autoCloseTags: c.get<boolean>("completion.autoCloseTags", true),
       autoInsertPropValue: c.get<boolean>(
         "completion.autoInsertPropValue",
+        true
+      ),
+      autoInsertAttrQuotes: c.get<boolean>(
+        "completion.autoInsertAttrQuotes",
         true
       ),
     },

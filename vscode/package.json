@@ -102,6 +102,11 @@
           "default": true,
           "description": "Automatically insert \"${this.value}\" after the `=` sign when typing a .xx prop attribute on a component tag inside h`` templates."
         },
+        "compelem.completion.autoInsertAttrQuotes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert \"\" after the `=` sign when typing a plain attribute (e.g. class=) inside h`` templates."
+        },
         "compelem.diagnostics.enabled": {
           "type": "boolean",
           "default": true,
@@ -206,6 +211,11 @@
             "!**/node_modules/**"
           ],
           "description": "Glob patterns searched to build the component index (l-xx tags) used for completions and navigation."
+        },
+        "compelem.import.source": {
+          "type": "string",
+          "default": "compelem",
+          "description": "Module name used when auto-importing compelem symbols (directives like show/bind, decorators like @computed/@watch) inserted by completions."
         },
         "compelem.highlight.enabled": {
           "type": "boolean",

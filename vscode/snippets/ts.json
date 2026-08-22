@@ -11,32 +11,5 @@
       "}"
     ],
     "description": "Generate a render() returning an h`` template with a root <div>"
-  },
-  "compelem watch": {
-    "prefix": "@watch",
-    "body": [
-      "@watch('${1:source}')",
-      "watch${2:Name}() {",
-      "\t$3",
-      "}"
-    ],
-    "description": "Generate an empty @watch decorated method"
-  },
-  "compelem computed": {
-    "prefix": "@computed",
-    "body": [
-      "@computed",
-      "get ${1:value}() {",
-      "\treturn $2",
-      "}"
-    ],
-    "description": "Generate an empty @computed getter"
-  },
-  "compelem query": {
-    "prefix": "@query",
-    "body": [
-      "@query('${1:className}', QueryCache.ONCE) queryEl!: HTMLElement"
-    ],
-    "description": "Generate an empty @query element"
   }
 }

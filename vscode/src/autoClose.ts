@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
 import { getConfig } from "./config";
+import { TS_LANGUAGES } from "./utils";
 import {
   findTemplateRanges,
+  isInsideHtmlComment,
   tokenizeTags,
   VOID_TAGS,
 } from "./htmlParser";
@@ -99,6 +101,12 @@ function handleAutoInsertPropValue(
     return;
   }
 
+  // No auto-insert inside HTML comments (comment content is "dead").
+  if (isInsideHtmlComment(text, range, offset)) {
+    debug("= inside an HTML comment — skipped");
+    return;
+  }
+
   // Tokenize tags to find the tag that contains the `=`.
   const tags = tokenizeTags(text, range);
   const tag = tags.find(
@@ -176,13 +184,101 @@ function handleAutoInsertPropValue(
   });
 }
 
+/**
+ * Automatically insert `""` after the `=` sign when the user types `=` on a
+ * plain attribute (no prefix, or `@`/`?`/`*` prefixed — anything that is NOT
+ * a `.xx` prop) inside an `h\`\`` template. The cursor lands between the two
+ * quotes so the user can type the value directly.
+ */
+function handleAutoInsertAttrQuotes(
+  doc: vscode.TextDocument,
+  offset: number
+): void {
+  const cfg = getConfig();
+  if (!cfg.completion.autoInsertAttrQuotes) {
+    debug("autoInsertAttrQuotes disabled by config");
+    return;
+  }
+
+  const active = vscode.window.activeTextEditor;
+  if (!active || active.document.uri.toString() !== doc.uri.toString()) {
+    debug("no active editor or document mismatch");
+    return;
+  }
+
+  const text = doc.getText();
+
+  // Must be inside an h`` template.
+  const ranges = findTemplateRanges(text);
+  const range = ranges.find((r) => offset >= r.start && offset <= r.end + 1);
+  if (!range) {
+    debug(`offset ${offset} not in any h\`\` template (ranges: ${ranges.length})`);
+    return;
+  }
+
+  // No auto-insert inside HTML comments (comment content is "dead").
+  if (isInsideHtmlComment(text, range, offset)) {
+    debug("= inside an HTML comment — skipped");
+    return;
+  }
+
+  // Tokenize tags to find the tag that contains the `=`.
+  const tags = tokenizeTags(text, range);
+  const tag = tags.find(
+    (t) =>
+      t.kind === "open" &&
+      offset >= t.nameEnd &&
+      offset <= t.tagEnd
+  );
+  if (!tag) return;
+
+  // Find the plain (non-`.xx`) attribute whose `=` was just typed.
+  const attr = tag.attrs.find(
+    (a) =>
+      a.prefix !== "." &&
+      offset >= a.keyEnd &&
+      offset <= a.end &&
+      text[offset] === "="
+  );
+  if (!attr) return;
+
+  // Only trigger when the `=` immediately follows the key (whitespace ok).
+  const between = text.slice(attr.keyEnd, offset);
+  if (!/^\s*$/.test(between)) return;
+
+  // Inspect the text right after `=` — do not double-insert when a value
+  // (unquoted, quoted or ${...}) is already present.
+  const afterEquals = text.slice(offset + 1);
+  if (afterEquals.length > 0) {
+    const firstChar = afterEquals[0];
+    if (!/\s/.test(firstChar) && firstChar !== ">") return;
+    if (/^\s*["']/.test(afterEquals) || /^\s*\$\{/.test(afterEquals)) return;
+  }
+
+  const insertText = '""';
+  debug(`inserting "${insertText}" at offset ${offset + 1}`);
+  const insertPos = doc.positionAt(offset + 1);
+  void active.edit(
+    (builder) => {
+      builder.insert(insertPos, insertText);
+    },
+    { undoStopBefore: false, undoStopAfter: false }
+  ).then((applied) => {
+    if (!applied) return;
+    // `""` inserted at offset+1..offset+2 — cursor goes between the quotes.
+    const cursorPos = active.document.positionAt(offset + 2);
+    active.selection = new vscode.Selection(cursorPos, cursorPos);
+  });
+}
+
 export function registerAutoClose(
   context: vscode.ExtensionContext
 ): void {
   context.subscriptions.push(debugChannel);
   context.subscriptions.push(
     vscode.workspace.onDidChangeTextDocument((e) => {
-      if (e.document.languageId !== "typescript") return;
+      // Apply to both `.ts` and `.tsx` (h`` templates live in either).
+      if (!TS_LANGUAGES.includes(e.document.languageId)) return;
       if (e.contentChanges.length === 0) return;
 
       const doc = e.document;
@@ -199,7 +295,9 @@ export function registerAutoClose(
           handleAutoCloseTag(doc, offset);
         } else if (change.text === "=") {
           debug(`"=" typed at offset ${offset} in ${doc.fileName}`);
+          // `.xx` prop attrs get "${this.value}"; any other attr gets "".
           handleAutoInsertPropValue(doc, offset);
+          handleAutoInsertAttrQuotes(doc, offset);
         }
       }
     })
