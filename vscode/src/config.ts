@@ -56,8 +56,6 @@ const DEFAULT_DIRECTIVE_FUNCTIONS = [
   "styles",
   "model",
   "bind",
-  "debounced",
-  "throttled",
 ];
 
 /**

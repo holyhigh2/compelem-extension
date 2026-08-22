@@ -18,6 +18,13 @@ const ELEMENT_DIRECTIVES = new Set([
   "html",
 ]);
 
+/**
+ * Names that may appear in `compelem.directives.functions` but are *decorators*
+ * (`@debounced` / `@throttled` on methods), not directive functions. They must
+ * never be offered inside `${...}` text-node interpolations.
+ */
+const NON_DIRECTIVE_FUNCTIONS = new Set(["debounced", "throttled"]);
+
 /** Brace depth of `${...}` interpolation before an offset inside a template. */
 function interpolationDepthBefore(
   text: string,
@@ -390,6 +397,8 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
           for (const fn of cfg.directives.functions) {
             // Element directives are not suggested in text-node context.
             if (ELEMENT_DIRECTIVES.has(fn)) continue;
+            // Decorators (@debounced/@throttled) are not text directives.
+            if (NON_DIRECTIVE_FUNCTIONS.has(fn)) continue;
             const item = new vscode.CompletionItem(
               fn,
               vscode.CompletionItemKind.Function

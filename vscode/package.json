@@ -197,9 +197,7 @@
             "classes",
             "styles",
             "model",
-            "bind",
-            "debounced",
-            "throttled"
+            "bind"
           ],
           "description": "Directive functions called inside h`` templates that are highlighted distinctly and offered as completions."
         },
