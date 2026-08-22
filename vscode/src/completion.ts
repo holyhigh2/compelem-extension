@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
-import { getConfig, CompelemConfig, isComponentTag } from "./config";
-import { findTemplateRanges, tokenizeTags, TagInfo } from "./htmlParser";
 import { componentIndex } from "./componentIndex";
+import { CompelemConfig, getConfig, isComponentTag } from "./config";
+import { findTemplateRanges, TagInfo, tokenizeTags } from "./htmlParser";
 import { buildImportEdits } from "./imports";
 
 /**
@@ -165,38 +165,48 @@ const DECORATORS: {
   imports: string[];
   detail: string;
 }[] = [
-  {
-    label: "computed",
-    snippet: "@computed\nget ${1:value}() {\n\treturn $2\n}",
-    imports: ["computed"],
-    detail: "compelem computed getter",
-  },
-  {
-    label: "watch",
-    snippet: "@watch('${1:source}')\nwatch${2:Name}() {\n\t$3\n}",
-    imports: ["watch"],
-    detail: "compelem @watch decorated method",
-  },
-  {
-    label: "query",
-    snippet:
-      "@query('${1:className}', QueryCache.ONCE) ${2:queryEl}!: HTMLElement",
-    imports: ["query", "QueryCache"],
-    detail: "compelem @query element (cached once)",
-  },
-  {
-    label: "tag",
-    snippet: "@tag('${1:l-xx}')",
-    imports: ["tag"],
-    detail: "compelem component tag decorator",
-  },
-  {
-    label: "prop",
-    snippet: "@prop ${1:name} = ${2:value}",
-    imports: ["prop"],
-    detail: "compelem @prop field",
-  },
-];
+    {
+      label: "computed",
+      snippet: "@computed\nget ${1:value}() {\n\treturn $2\n}",
+      imports: ["computed"],
+      detail: "compelem computed getter",
+    },
+    {
+      label: "watch",
+      snippet: "@watch('${1:source}')\nwatch${2:Name}() {\n\t$3\n}",
+      imports: ["watch"],
+      detail: "compelem @watch decorated method",
+    },
+    {
+      label: "query",
+      snippet:
+        "@query('${1:className}', QueryCache.ONCE) ${2:queryEl}!: HTMLElement",
+      imports: ["query", "QueryCache"],
+      detail: "compelem @query element (cached once)",
+    },
+    {
+      label: "tag",
+      snippet: "@tag('${1:l-xx}')",
+      imports: ["tag"],
+      detail: "compelem component tag decorator",
+    },
+    {
+      label: "prop",
+      snippet: "@prop ${1:name} = ${2:value}",
+      imports: ["prop"],
+      detail: "compelem @prop field",
+    },
+    {
+      label: "csscope",
+      snippet:
+        "@csscope(Csscope.${1:INNER})\n" +
+        "\tstatic get ${2:innerCss}() {\n" +
+        "\t\treturn css`${3}`\n" +
+        "\t}",
+      imports: ["csscope", "Csscope", "css"],
+      detail: "compelem @csscope static getter (css template)",
+    },
+  ];
 
 /** True when the `@` at `atPos` sits inside a line or block comment. */
 function atIsInComment(upto: string, atPos: number): boolean {
