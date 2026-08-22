@@ -17,7 +17,14 @@ export interface CompelemConfig {
   };
   diagnostics: {
     enabled: boolean;
-    rules: { ref: boolean; dotAttrs: boolean; nativeModifier: boolean; duplicateDirective: boolean };
+    rules: {
+      ref: boolean;
+      dotAttrs: boolean;
+      nativeModifier: boolean;
+      duplicateDirective: boolean;
+      decoratorUsage: boolean;
+      emitEvents: boolean;
+    };
     severity: { error: vscode.DiagnosticSeverity | null; warning: vscode.DiagnosticSeverity | null };
   };
   folding: { enabled: boolean };
@@ -108,6 +115,11 @@ export function getConfig(): CompelemConfig {
           "diagnostics.rules.duplicateDirective",
           true
         ),
+        decoratorUsage: c.get<boolean>(
+          "diagnostics.rules.decoratorUsage",
+          true
+        ),
+        emitEvents: c.get<boolean>("diagnostics.rules.emitEvents", true),
       },
       severity: {
         error: toSeverity(rawSeverity.error),

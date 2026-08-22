@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { getConfig, isComponentTag } from "./config";
+import { checkDecorators } from "./decoratorChecks";
 import {
   findTemplateRanges,
   tokenizeTags,
@@ -37,7 +38,8 @@ function push(
   diags.push(new vscode.Diagnostic(range, message, severity));
 }
 
-function runDiagnostics(doc: vscode.TextDocument): void {
+/** Run the diagnostics for a document (exported for testing). */
+export function runDiagnostics(doc: vscode.TextDocument): void {
   const cfg = getConfig();
   if (!cfg.diagnostics.enabled) {
     collection.delete(doc.uri);
@@ -83,11 +85,13 @@ function runDiagnostics(doc: vscode.TextDocument): void {
           }
         }
 
-        // D2: .xx attribute only on an l-xx or PascalCase component.
+        // D2: .xx attribute only on an l-xx / PascalCase component, or on
+        // <slot> (slots may carry .prop bindings like components).
         if (
-          (a.prefix === ".") &&
+          a.prefix === "." &&
           cfg.diagnostics.rules.dotAttrs &&
-          !isComponent
+          !isComponent &&
+          tag.name.toLowerCase() !== "slot"
         ) {
           push(
             diags,
@@ -141,6 +145,15 @@ function runDiagnostics(doc: vscode.TextDocument): void {
       }
     }
   }
+
+  // D5+: decorator usage checks (@csscope/@watch/@computed/@emits/@tag
+  // placement and this.emit(...) vs @emits(...) declarations).
+  diags.push(
+    ...checkDecorators(doc, sevError, sevWarn, {
+      decoratorUsage: cfg.diagnostics.rules.decoratorUsage,
+      emitEvents: cfg.diagnostics.rules.emitEvents,
+    })
+  );
 
   collection.set(doc.uri, diags);
 }

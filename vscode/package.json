@@ -159,6 +159,16 @@
           "default": true,
           "description": "Check that the same directive type (e.g. show, bind, classes) does not appear more than once on a single HTML element."
         },
+        "compelem.diagnostics.rules.decoratorUsage": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check decorator placement: @csscope only on static getters, @watch only on methods, @computed only on non-static getters, @emits/@tag only on classes."
+        },
+        "compelem.diagnostics.rules.emitEvents": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check that event names passed to this.emit(...) are declared in the class' @emits decorator (classes without @emits are not checked)."
+        },
         "compelem.diagnostics.severity": {
           "type": "object",
           "default": {
