@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
