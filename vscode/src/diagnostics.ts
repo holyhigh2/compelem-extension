@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { getConfig, isComponentTag } from "./config";
 import { checkDecorators } from "./decoratorChecks";
 import {
+  findInterpolations,
   findTemplateRanges,
   tokenizeTags,
 } from "./htmlParser";
@@ -9,6 +10,11 @@ import { docRangeAt, escapeRegExp } from "./utils";
 
 let collection: vscode.DiagnosticCollection;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Tag-type directives: must be standalone directive attributes on tags. */
+const TAG_DIRECTIVES = new Set(["show", "bind", "classes", "styles", "model", "html"]);
+/** Text-type directives: must appear inside tag body, not as attributes. */
+const TEXT_DIRECTIVES = new Set(["forEach", "when", "ifTrue", "ifElse", "slot", "html"]);
 
 export function initDiagnostics(context: vscode.ExtensionContext): void {
   collection = vscode.languages.createDiagnosticCollection("compelem");
@@ -46,8 +52,8 @@ function push(
 function isFunctionMember(text: string, member: string): boolean {
   const re = new RegExp(
     "\\b" +
-      escapeRegExp(member) +
-      "\\s*(?:\\(|=\\s*(?:\\([^)]*\\)|\\w+)\\s*=>|=\\s*(?:async\\s+)?function\\b)"
+    escapeRegExp(member) +
+    "\\s*(?:\\(|=\\s*(?:\\([^)]*\\)|\\w+)\\s*=>|=\\s*(?:async\\s+)?function\\b)"
   );
   return re.test(text);
 }
@@ -193,6 +199,81 @@ export function runDiagnostics(doc: vscode.TextDocument): void {
           } else {
             seen.set(fnName, expr.start);
           }
+        }
+      }
+
+      // D7: tag-type directives in quoted attribute values
+      if (cfg.diagnostics.rules.tagDirectivePlacement) {
+        for (const a of tag.attrs) {
+          if (!a.hasValue) continue;
+          const val = a.value;
+          for (const fn of TAG_DIRECTIVES) {
+            const re = new RegExp("\\b" + fn + "\\s*\\(");
+            if (re.test(val)) {
+              push(
+                diags,
+                sevError,
+                docRangeAt(doc, a.start, Math.max(0, a.end - a.start)),
+                `"${fn}()" is a tag-type directive and must be a standalone attribute, not inside a quoted attribute value. Use \`\${${fn}(...)}\` on the tag instead.`
+              );
+            }
+          }
+        }
+      }
+
+      // D8: text-type directives as standalone directive attributes
+      if (cfg.diagnostics.rules.textDirectivePlacement) {
+        for (const expr of tag.directiveExprs) {
+          const inner = text.slice(expr.start + 2, expr.end - 1);
+          const m = /^\s*([\w$]+)\s*\(/.exec(inner);
+          if (!m) continue;
+          if (TEXT_DIRECTIVES.has(m[1])) {
+            push(
+              diags,
+              sevError,
+              docRangeAt(doc, expr.start, expr.end - expr.start),
+              `"${m[1]}()" is a text-type directive and must appear inside the tag body, not as a standalone attribute.`
+            );
+          }
+        }
+        // D8: text-type directives inside quoted attribute values
+        for (const a of tag.attrs) {
+          if (!a.hasValue) continue;
+          const val = a.value;
+          for (const fn of TEXT_DIRECTIVES) {
+            const re = new RegExp("\\b" + fn + "\\s*\\(");
+            if (re.test(val)) {
+              push(
+                diags,
+                sevError,
+                docRangeAt(doc, a.start, Math.max(0, a.end - a.start)),
+                `"${fn}()" is a text-type directive and must appear inside the tag body, not inside a quoted attribute value.`
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // D7: tag-type directives in tag body — runs once per template range,
+    // NOT per tag, to avoid duplicate errors.
+    if (cfg.diagnostics.rules.tagDirectivePlacement) {
+      const allExprs = findInterpolations(text, range);
+      for (const expr of allExprs) {
+        const inTagArea = tags.some(
+          (t) => t.kind === "open" && expr.start >= t.start && expr.end <= t.tagEnd
+        );
+        if (inTagArea) continue;
+        const inner = text.slice(expr.start + 2, expr.end - 1);
+        const m = /^\s*([\w$]+)\s*\(/.exec(inner);
+        if (!m) continue;
+        if (TAG_DIRECTIVES.has(m[1])) {
+          push(
+            diags,
+            sevError,
+            docRangeAt(doc, expr.start, expr.end - expr.start),
+            `"${m[1]}()" is a tag-type directive and must be a standalone attribute on a tag, not in the tag body. Move it to the tag as \`\${${m[1]}(...)}\`.`
+          );
         }
       }
     }

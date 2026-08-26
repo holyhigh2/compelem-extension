@@ -25,6 +25,8 @@ export interface CompelemConfig {
       decoratorUsage: boolean;
       emitEvents: boolean;
       eventHandler: boolean;
+      tagDirectivePlacement: boolean;
+      textDirectivePlacement: boolean;
     };
     severity: { error: vscode.DiagnosticSeverity | null; warning: vscode.DiagnosticSeverity | null };
   };
@@ -119,6 +121,14 @@ export function getConfig(): CompelemConfig {
         ),
         emitEvents: c.get<boolean>("diagnostics.rules.emitEvents", true),
         eventHandler: c.get<boolean>("diagnostics.rules.eventHandler", true),
+        tagDirectivePlacement: c.get<boolean>(
+          "diagnostics.rules.tagDirectivePlacement",
+          true
+        ),
+        textDirectivePlacement: c.get<boolean>(
+          "diagnostics.rules.textDirectivePlacement",
+          true
+        ),
       },
       severity: {
         error: toSeverity(rawSeverity.error),
