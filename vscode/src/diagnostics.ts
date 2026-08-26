@@ -70,9 +70,15 @@ function handlerStatus(text: string, member: string): string {
     "\\b" + id + "\\s*:\\s*[\\w$<>.\\[\\]|&]+\\s*(?:;|$)"
   );
   const propRe = new RegExp("@prop\\b[\\s\\S]{0,80}?\\b" + id + "\\b");
-  return fieldRe.test(text) || typedRe.test(text) || propRe.test(text)
-    ? "not-function"
-    : "missing";
+  if (fieldRe.test(text) || typedRe.test(text) || propRe.test(text)) {
+    return "not-function";
+  }
+  // If the file has a class that extends another class, the member might be
+  // inherited from the parent — don't report it as missing.
+  if (/\bclass\s+\w+(?:\s*<[^{}]*?>)?\s+extends\s+\w+/.test(text)) {
+    return "ok";
+  }
+  return "missing";
 }
 
 /** Run the diagnostics for a document (exported for testing). */
