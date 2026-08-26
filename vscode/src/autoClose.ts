@@ -259,7 +259,7 @@ function handleAutoInsertAttrQuotes(
   // (`@click=` → `@click="${this.onClick}"`); any other attr gets `""`.
   if (attr.prefix === "@") {
     // The handler name derives from the EVENT only — strip every modifier
-    // (`@click.stop.self` → `click` → `onClick`), not just `.native`.
+    // (`@click.stop.self` → `click` → `onClick`).
     const base = attr.key.split(".")[0];
     const methodName = "on" + base.charAt(0).toUpperCase() + base.slice(1);
     const insertText = '"${this.' + methodName + '}"';

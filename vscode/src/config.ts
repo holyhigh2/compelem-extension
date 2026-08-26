@@ -21,7 +21,6 @@ export interface CompelemConfig {
     rules: {
       ref: boolean;
       dotAttrs: boolean;
-      nativeModifier: boolean;
       duplicateDirective: boolean;
       decoratorUsage: boolean;
       emitEvents: boolean;
@@ -110,10 +109,6 @@ export function getConfig(): CompelemConfig {
       rules: {
         ref: c.get<boolean>("diagnostics.rules.ref", true),
         dotAttrs: c.get<boolean>("diagnostics.rules.dotAttrs", true),
-        nativeModifier: c.get<boolean>(
-          "diagnostics.rules.nativeModifier",
-          true
-        ),
         duplicateDirective: c.get<boolean>(
           "diagnostics.rules.duplicateDirective",
           true
@@ -153,11 +148,16 @@ export function getConfig(): CompelemConfig {
 }
 
 /**
- * A component tag is either a lowercase `l-*` custom element or, when
- * enabled, any PascalCase identifier (e.g. `<ProgressLinear>`).
+ * A component tag is any of:
+ *  - any dashed (custom-element-style) tag name such as `ce-xx` or
+ *    `a-b-c` — by the HTML custom-element spec these always contain a
+ *    hyphen and are not native HTML tags, so `.xx` directive attributes
+ *    are valid on them,
+ *  - when enabled, any PascalCase identifier (e.g. `<ProgressLinear>`).
  */
 export function isComponentTag(cfg: CompelemConfig, name: string): boolean {
-  if (/^l-[a-z]/.test(name)) return true;
+  // Any dashed (custom-element-style) tag, e.g. `ce-xx`, `a-b-c`.
+  if (/^[a-z][a-z0-9]*-[a-z0-9-]*$/.test(name)) return true;
   if (cfg.completion.pascalCase && /^[A-Z][A-Za-z0-9]*$/.test(name)) return true;
   return false;
 }

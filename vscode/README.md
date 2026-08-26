@@ -70,11 +70,10 @@ templates of a component's `render()` function.
 ### 5. Diagnostics
 - The `ref` attribute must be an interpolation of a `createRef` member, e.g.
   `ref="${this.xxRef}"`.
-- The `.xx` directive attribute is only allowed on `l-xx` or PascalCase
-  components (e.g. `<l-input .value="${this.xx}">`); `.xx` on `<slot>` is
-  valid.
-- The `.native` event modifier is only allowed on `l-xx` components;
-  `<div @click.native="...">` is flagged as an error.
+- The `.xx` directive attribute is allowed on any component tag — `ce-xx`
+  elements, dashed custom-element names (e.g. `ce-xx`, `a-b-c`), or
+  PascalCase components (e.g. `<l-input .value="${this.xx}">`); `.xx` on
+  `<slot>` is valid.
 - The same directive (`show / bind / classes ...`) may only appear once per
   element.
 - Decorator placement: `@csscope` only on static getters, `@watch` only on

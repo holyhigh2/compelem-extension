@@ -92,7 +92,6 @@ export function runDiagnostics(doc: vscode.TextDocument): void {
     for (const tag of tags) {
       if (tag.kind !== "open") continue;
       const isComponent = isComponentTag(cfg, tag.name);
-      const isLTag = /^l-/.test(tag.name);
 
       for (const a of tag.attrs) {
         // D1: ref must be an interpolation of a createRef member.
@@ -134,22 +133,7 @@ export function runDiagnostics(doc: vscode.TextDocument): void {
             diags,
             sevError,
             docRangeAt(doc, a.start, a.keyStart - a.start + a.key.length),
-            `"${a.prefix}${a.key}" directive attribute is only allowed on an l-xx or PascalCase component`
-          );
-        }
-
-        // D3: .native event modifier only on l-xx components.
-        if (
-          a.prefix === "@" &&
-          a.key.toLowerCase().endsWith(".native") &&
-          cfg.diagnostics.rules.nativeModifier &&
-          !isLTag
-        ) {
-          push(
-            diags,
-            sevError,
-            docRangeAt(doc, a.start, a.keyStart - a.start + a.key.length),
-            `".native" event modifier is only allowed on l-xx components`
+            `"${a.prefix}${a.key}" directive attribute is only allowed on a component (l-xx / dashed name like ce-xx / PascalCase)`
           );
         }
 

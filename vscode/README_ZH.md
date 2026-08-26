@@ -56,10 +56,9 @@
 ### 5. 诊断
 - `ref` 属性必须是一个 `createRef` 成员的插值，例如
   `ref="${this.xxRef}"`
-- `.xx` 指令属性只允许用于 `l-xx` 或 PascalCase 组件（例如
+- `.xx` 指令属性可用于任意组件标签 —— `ce-xx` 元素、带短横线的自定义元素
+  名（如 `ce-xx`、`a-b-c`）或 PascalCase 组件（例如
   `<l-input .value="${this.xx}">`）；`<slot>` 上的 `.xx` 是合法的
-- `.native` 事件修饰符仅允许用于 `l-xx` 组件；`<div
-  @click.native="...">` 会被标记错误。
 - 同一指令（`show / bind / classes ...`）在每个元素上只能出现一次
 - 装饰器位置校验：`@csscope` 只能用于静态 getter，`@watch` 只能用于方法，
   `@computed` 只能用于非静态 getter，`@emits` / `@tag` 只能用于类

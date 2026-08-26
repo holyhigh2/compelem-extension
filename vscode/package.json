@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
@@ -154,11 +154,6 @@
           "default": true,
           "description": "Check that .xx / ?xx directive attributes are only used on l-xx or PascalCase components."
         },
-        "compelem.diagnostics.rules.nativeModifier": {
-          "type": "boolean",
-          "default": true,
-          "description": "Check that .native event modifiers are only used on l-xx components."
-        },
         "compelem.diagnostics.rules.duplicateDirective": {
           "type": "boolean",
           "default": true,
@@ -195,7 +190,7 @@
                 "off"
               ],
               "default": "error",
-              "description": "Severity for hard errors (e.g. .native on a native element)."
+              "description": "Severity for hard errors (e.g. .xx directive on a non-component element)."
             },
             "warning": {
               "enum": [
