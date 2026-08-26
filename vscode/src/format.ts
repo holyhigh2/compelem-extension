@@ -123,10 +123,32 @@ function closeTagText(text: string, t: TagInfo): string {
 }
 
 /**
+ * Attribute sort order: plain → boolean → component → event → directive.
+ * Lower number = appears first.
+ */
+function attrSortOrder(a: { prefix?: string; kind?: string }): number {
+  if (a.kind === "directive") return 4;
+  switch (a.prefix) {
+    case "":  return 0; // plain: ref, class, id, …
+    case "?": return 1; // boolean: ?multiple, ?readonly, …
+    case ".": return 2; // component prop: .data, .value, …
+    case "@": return 3; // event: @click, @change, …
+    default:  return 0; // unknown prefix (e.g. *) → plain group
+  }
+}
+
+/**
  * Rebuild an opening tag from its parsed parts. Attributes and `${...}`
  * directive injections are re-emitted verbatim, separated by a single space,
  * so multi-line noise between attributes disappears while the expressions
  * themselves stay untouched.
+ *
+ * Attributes are sorted by category:
+ *   1. Plain attributes (ref, class, …)
+ *   2. Boolean attributes (?multiple, ?readonly, …)
+ *   3. Component props (.data, .value, …)
+ *   4. Events (@click, @change, …)
+ *   5. Directive injections (${styles(…)}, ${classes(…)}, …)
  */
 function renderOpenTag(
   text: string,
@@ -134,11 +156,20 @@ function renderOpenTag(
   indentUnit: string
 ): string[] {
   const name = text.slice(t.nameStart, t.nameEnd);
-  const tokens = [
-    ...t.attrs.map((a) => ({ start: a.start, end: a.end })),
-    ...t.directiveExprs.map((d) => ({ start: d.start, end: d.end })),
-  ]
-    .sort((a, b) => a.start - b.start)
+  const tokens: { start: number; end: number; order: number }[] = [
+    ...t.attrs.map((a) => ({
+      start: a.start,
+      end: a.end,
+      order: attrSortOrder({ prefix: a.prefix }),
+    })),
+    ...t.directiveExprs.map((d) => ({
+      start: d.start,
+      end: d.end,
+      order: attrSortOrder({ kind: "directive" }),
+    })),
+  ];
+  const sorted = tokens
+    .sort((a, b) => a.order - b.order || a.start - b.start)
     // trimEnd() guards against any trailing whitespace sneaking into a token
     // (e.g. boolean attrs before the parser fix). Without it, a token like
     // `required\n  ` is split into ["required", "  "], and the pure-whitespace
@@ -146,12 +177,12 @@ function renderOpenTag(
     .map((p) => dedent(text.slice(p.start, p.end)).trimEnd());
 
   const tail = t.selfClosing ? " />" : ">";
-  const single = `<${name}${tokens.length ? " " + tokens.join(" ") : ""}${tail}`;
+  const single = `<${name}${sorted.length ? " " + sorted.join(" ") : ""}${tail}`;
   if (!single.includes("\n") && single.length <= MAX_LINE) return [single];
 
   // Too long (or an attribute spans lines) → one attribute per line.
   const lines = [`<${name}`];
-  for (const tok of tokens) {
+  for (const tok of sorted) {
     const parts = tok.split("\n");
     lines.push(indentUnit + parts[0]);
     for (const p of parts.slice(1)) {
