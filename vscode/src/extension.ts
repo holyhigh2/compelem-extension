@@ -18,7 +18,35 @@ import {
   revalidateOpenDocuments,
 } from "./diagnostics";
 
+/**
+ * Treat hyphenated class names (e.g. `ce-form-select`) as a *single* word so
+ * that holding Ctrl over them underlines the WHOLE string, not just the
+ * sub-token `select`.
+ *
+ * Why this is needed: VS Code draws the Ctrl+click / Ctrl+hover "go to
+ * definition" link underline from the language `wordPattern` (via
+ * `getWordAtPosition`). For `typescript` the default pattern splits on `-`,
+ * so only `select` was underlined. Our `DefinitionProvider` decides where the
+ * click jumps, but it cannot change the underlined range — that is the
+ * word-pattern's job.
+ *
+ * Safety: `setLanguageConfiguration` MERGES with the existing language config,
+ * so only `wordPattern` is replaced; the built-in TypeScript brackets /
+ * comments / onEnterRules are preserved. The practical effect is confined to
+ * hyphenated string literals (class names), which is exactly what we want.
+ */
+function applyClassWordPattern(): void {
+  const pattern = /[#]?[\w$]+[\w$-]*/g;
+  for (const id of ["typescript", "typescriptreact"]) {
+    vscode.languages.setLanguageConfiguration(id, { wordPattern: pattern });
+  }
+}
+
 export function activate(context: vscode.ExtensionContext): void {
+  // Make `ce-form-select` a single word so the whole class string underlines
+  // on Ctrl, instead of just the `select` sub-token.
+  applyClassWordPattern();
+
   // Decoration styles (rebuilt whenever settings change).
   refreshHighlightStyles();
   initDiagnostics(context);

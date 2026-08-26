@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { componentIndex } from "./componentIndex";
 import { CompelemConfig, getConfig, isComponentTag } from "./config";
-import { findTemplateRanges, TagInfo, tokenizeTags } from "./htmlParser";
+import { findTemplateRanges, findInnermostTemplateRange, TagInfo, tokenizeTags } from "./htmlParser";
 import { buildImportEdits } from "./imports";
 
 /**
@@ -378,8 +378,7 @@ function buildTagEventItems(
   entered: string,
   atIdx: number
 ): vscode.CompletionItem[] | undefined {
-  const ranges = findTemplateRanges(text);
-  const range = ranges.find((r) => offset >= r.start && offset <= r.end + 1);
+  const range = findInnermostTemplateRange(text, offset);
   if (!range) return undefined;
   // `atIdx` is a character (column) offset within the line; tokenizeTags
   // works on absolute document offsets — convert first.
@@ -634,9 +633,7 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
 
       // --- directive completion
       if (cfg.completion.directives) {
-        const range = ranges.find(
-          (r) => offset >= r.start && offset <= r.end + 1
-        );
+        const range = findInnermostTemplateRange(text, offset);
         if (!range) return undefined;
 
         const interpDepth = interpolationDepthBefore(text, range.start, offset);

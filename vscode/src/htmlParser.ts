@@ -213,6 +213,28 @@ export function findTemplateRanges(text: string): TemplateRange[] {
 }
 
 /**
+ * Find the innermost (smallest) `h\`\`` template range containing `offset`.
+ * This is critical for nested h`` templates (e.g. h`` inside forEach/ifTrue
+ * callbacks) — the outer template range would skip `${...}` interpolations
+ * when tokenized, causing inner template tags to be invisible.
+ */
+export function findInnermostTemplateRange(
+  text: string,
+  offset: number
+): TemplateRange | undefined {
+  const all = findTemplateRanges(text);
+  let best: TemplateRange | undefined;
+  for (const r of all) {
+    if (offset >= r.start && offset <= r.end + 1) {
+      if (!best || (r.end - r.start) < (best.end - best.start)) {
+        best = r;
+      }
+    }
+  }
+  return best;
+}
+
+/**
  * Collect the top-level `${...}` interpolation ranges inside a template
  * literal. Nested interpolations (inside another `${}`) are not returned —
  * the outer one already covers them.

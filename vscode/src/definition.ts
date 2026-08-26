@@ -1,11 +1,17 @@
 import * as vscode from "vscode";
 import { getConfig } from "./config";
 import {
+  findAllTemplateRanges,
+  findInnermostTemplateRange,
   findTemplateRanges,
   tokenizeTags,
 } from "./htmlParser";
 import { componentIndex } from "./componentIndex";
 import { escapeRegExp } from "./utils";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
 /** Extract the identifier currently under a document offset. */
 function wordAt(
@@ -13,6 +19,25 @@ function wordAt(
   offset: number
 ): { word: string; start: number; end: number } | undefined {
   const re = /[A-Za-z_$][\w$]*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (offset >= m.index && offset <= m.index + m[0].length) {
+      return { word: m[0], start: m.index, end: m.index + m[0].length };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extract a hyphenated class-name token (e.g. `ce-form-select`) that covers
+ * the given offset.  Unlike `wordAt`, this treats `-` as part of the token
+ * when it appears between word characters.
+ */
+function classNameTokenAt(
+  text: string,
+  offset: number
+): { word: string; start: number; end: number } | undefined {
+  const re = /[A-Za-z_$][\w$]*(?:-[\w$]+)*/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     if (offset >= m.index && offset <= m.index + m[0].length) {
@@ -60,8 +85,147 @@ function findMember(
   return undefined;
 }
 
-/** Search workspace style files for a `.className` selector. */
-async function findCssClass(
+// ---------------------------------------------------------------------------
+// CSS class extraction from local `css` / `styleSheet` / `insertStyleSheet`
+// template literals
+// ---------------------------------------------------------------------------
+
+/** Tagged-template identifiers that define CSS class names. */
+const CSS_TEMPLATE_TAGS = new Set(["css", "styleSheet", "insertStyleSheet"]);
+
+/**
+ * Parse CSS text and extract every `.className` selector together with its
+ * offset inside the original document.  Handles strings, comments,
+ * `${...}` interpolations and at-rules correctly.
+ */
+function extractCssClassNames(
+  cssText: string,
+  baseOffset: number
+): { name: string; offset: number }[] {
+  const results: { name: string; offset: number }[] = [];
+  let i = 0;
+  while (i < cssText.length) {
+    const c = cssText[i];
+    const n = cssText[i + 1];
+
+    // Skip single-line comments
+    if (c === "/" && n === "/") {
+      while (i < cssText.length && cssText[i] !== "\n") i++;
+      continue;
+    }
+    // Skip block comments
+    if (c === "/" && n === "*") {
+      i += 2;
+      while (i < cssText.length - 1) {
+        if (cssText[i] === "*" && cssText[i + 1] === "/") {
+          i += 2;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    // Skip strings
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < cssText.length && cssText[i] !== c) {
+        if (cssText[i] === "\\") i++;
+        i++;
+      }
+      i++; // skip closing quote
+      continue;
+    }
+    // Skip template interpolations ${...}
+    if (c === "$" && n === "{") {
+      let depth = 1;
+      i += 2;
+      while (i < cssText.length && depth > 0) {
+        if (cssText[i] === "{") depth++;
+        else if (cssText[i] === "}") depth--;
+        i++;
+      }
+      continue;
+    }
+    // Detect .className selector
+    if (c === ".") {
+      const nameStart = i + 1;
+      let j = nameStart;
+      // First char must be a valid identifier start (or hyphen for utility classes)
+      if (j < cssText.length && /[-\w$]/.test(cssText[j])) {
+        // Allow leading hyphen then word chars
+        if (cssText[j] === "-") j++;
+        while (j < cssText.length && /[\w$]/.test(cssText[j])) j++;
+        // Allow hyphenated segments: .foo-bar-baz
+        while (j < cssText.length && cssText[j] === "-") {
+          let k = j + 1;
+          while (k < cssText.length && /[\w$]/.test(cssText[k])) k++;
+          if (k > j + 1) {
+            j = k;
+          } else {
+            break;
+          }
+        }
+        if (j > nameStart) {
+          const name = cssText.slice(nameStart, j);
+          // Only emit when followed by a selector delimiter (space, {, :, ., >, +, ~)
+          // or end-of-text — this prevents matching partial tokens in property values.
+          const next = j < cssText.length ? cssText[j] : "";
+          if (/[{ :,.\>+~;]/.test(next) || j === cssText.length) {
+            results.push({ name, offset: baseOffset + i });
+          }
+        }
+      }
+    }
+    i++;
+  }
+  return results;
+}
+
+/**
+ * Find all `css` / `styleSheet` / `insertStyleSheet` template literals in the
+ * document and extract their CSS class names.
+ */
+function findLocalCssClasses(
+  doc: vscode.TextDocument
+): Map<string, vscode.Location[]> {
+  const text = doc.getText();
+  const map = new Map<string, vscode.Location[]>();
+  const allRanges = findAllTemplateRanges(text);
+
+  for (const range of allRanges) {
+    // Check if the backtick is preceded by a CSS template tag identifier.
+    // Look backwards from range.start - 1 (the backtick position is at
+    // range.start - 1 in the document).
+    const btIdx = range.start - 1;
+    if (btIdx < 0) continue;
+    // Scan backwards to find the identifier
+    let k = btIdx - 1;
+    while (k >= 0 && /[\w$]/.test(text[k])) k--;
+    const ident = text.slice(k + 1, btIdx);
+    if (!CSS_TEMPLATE_TAGS.has(ident)) continue;
+
+    const cssText = text.slice(range.start, range.end);
+    const classes = extractCssClassNames(cssText, range.start);
+    for (const cls of classes) {
+      const loc = new vscode.Location(doc.uri, doc.positionAt(cls.offset + 1));
+      const arr = map.get(cls.name) || [];
+      arr.push(loc);
+      map.set(cls.name, arr);
+    }
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// CSS class search in external style files
+// ---------------------------------------------------------------------------
+
+/**
+ * Search workspace style files for a `.className` selector using exact
+ * whole-word matching (e.g. `.ce-form-select` matches only that exact
+ * selector, not `.select` alone).
+ */
+async function findCssClassInFiles(
   className: string
 ): Promise<vscode.Location[] | undefined> {
   const uris = await vscode.workspace.findFiles(
@@ -70,7 +234,12 @@ async function findCssClass(
     2000
   );
   const out: vscode.Location[] = [];
-  const re = new RegExp("\\." + escapeRegExp(className) + "\\b", "g");
+  // Use \b word boundary that respects hyphens — we match the full className
+  // after a dot, followed by a word-boundary or selector delimiter.
+  const re = new RegExp(
+    "\\." + escapeRegExp(className) + "(?=[\\s{,:>+~;.\\[]|$)",
+    "g"
+  );
   for (const u of uris) {
     try {
       const data = await vscode.workspace.fs.readFile(u);
@@ -102,12 +271,168 @@ async function findCssClass(
   return out.length ? out : undefined;
 }
 
+// ---------------------------------------------------------------------------
+// Combined CSS class lookup (local first, then external)
+// ---------------------------------------------------------------------------
+
+/**
+ * Look up a CSS class name: first in local `css`/`styleSheet`/`insertStyleSheet`
+ * templates, then in external `.scss`/`.css`/`.less` files.
+ */
+async function findCssClass(
+  doc: vscode.TextDocument,
+  className: string
+): Promise<vscode.Location[] | undefined> {
+  const local = findLocalCssClasses(doc);
+  const localDefs = local.get(className);
+  if (localDefs && localDefs.length) return localDefs;
+  return findCssClassInFiles(className);
+}
+
+// ---------------------------------------------------------------------------
+// Detect class attribute context
+// ---------------------------------------------------------------------------
+
+interface ClassAttrResult {
+  /** The full class name token under the cursor (hyphenated). */
+  className: string;
+  /** Start offset of the class name in the document. */
+  start: number;
+  /** End offset of the class name in the document. */
+  end: number;
+}
+
+/**
+ * If `offset` is inside a `class="..."` attribute value on a tag, extract
+ * the full class-name token under the cursor.  The class value may contain
+ * multiple space-separated class names; we return only the one under the
+ * cursor.
+ */
+function classInAttribute(
+  tag: { attrs: { key: string; value: string; valueStart: number; end: number }[] },
+  text: string,
+  offset: number
+): ClassAttrResult | undefined {
+  for (const a of tag.attrs) {
+    if (a.key !== "class") continue;
+    if (offset < a.valueStart || offset >= a.end) continue;
+    // Extract the hyphenated token under the cursor
+    const token = classNameTokenAt(text, offset);
+    if (token) {
+      return { className: token.word, start: token.start, end: token.end };
+    }
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Detect classes() directive key context
+// ---------------------------------------------------------------------------
+
+interface ClassesKeyResult {
+  /** The string/identifier key under the cursor. */
+  key: string;
+  /** Start offset of the key (inside the quotes for string literals). */
+  start: number;
+  /** End offset of the key. */
+  end: number;
+}
+
+/**
+ * If `offset` is inside a `classes({ ... })` directive expression, and the
+ * cursor is on an object key, extract the key name and range.
+ *
+ * Supports both string literal keys (`"is-disabled"`) and identifier keys
+ * (`isDisabled`).
+ */
+function classesKeyInDirective(
+  text: string,
+  tag: { directiveExprs: { start: number; end: number }[] },
+  offset: number
+): ClassesKeyResult | undefined {
+  for (const expr of tag.directiveExprs) {
+    if (offset < expr.start || offset >= expr.end) continue;
+    const inner = text.slice(expr.start, expr.end);
+    // Must be a classes() call
+    const callMatch = /^\s*\$\{\s*classes\s*\(/.exec(inner);
+    if (!callMatch) continue;
+
+    // Find the object literal body — skip to the first '{'
+    let braceStart = inner.indexOf("{", callMatch[0].length);
+    if (braceStart < 0) continue;
+    braceStart += expr.start; // absolute offset
+
+    // Find matching '}'
+    let depth = 1;
+    let braceEnd = braceStart + 1;
+    while (braceEnd < text.length && depth > 0) {
+      const c = text[braceEnd];
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      braceEnd++;
+    }
+    braceEnd--; // at the closing '}'
+
+    if (offset < braceStart || offset > braceEnd) continue;
+
+    // Parse keys inside the object literal
+    const objText = text.slice(braceStart + 1, braceEnd);
+    const objOffset = braceStart + 1;
+    let k = 0;
+    while (k < objText.length) {
+      const c = objText[k];
+      // Skip whitespace and commas
+      if (/\s|,/.test(c)) { k++; continue; }
+      // String literal key
+      if (c === '"' || c === "'") {
+        const q = c;
+        const keyStart = k + 1;
+        let keyEnd = keyStart;
+        while (keyEnd < objText.length && objText[keyEnd] !== q) {
+          if (objText[keyEnd] === "\\") keyEnd++;
+          keyEnd++;
+        }
+        const key = objText.slice(keyStart, keyEnd);
+        const absStart = objOffset + keyStart;
+        const absEnd = objOffset + keyEnd;
+        if (offset >= absStart && offset <= absEnd) {
+          return { key, start: absStart, end: absEnd };
+        }
+        k = keyEnd + 1; // skip closing quote
+        continue;
+      }
+      // Identifier key (e.g. `isDisabled: this.disabled`)
+      if (/[a-zA-Z_$]/.test(c)) {
+        const keyStart = k;
+        while (k < objText.length && /[\w$]/.test(objText[k])) k++;
+        const key = objText.slice(keyStart, k);
+        const absStart = objOffset + keyStart;
+        const absEnd = objOffset + k;
+        if (offset >= absStart && offset <= absEnd) {
+          return { key, start: absStart, end: absEnd };
+        }
+        continue;
+      }
+      // Skip anything else (colons, values, braces, etc.)
+      k++;
+    }
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Definition provider
+// ---------------------------------------------------------------------------
+
 /**
  * Ctrl+click navigation inside `h\`\`` templates:
- *   - l-xx / PascalCase component tags -> the @tag class declaration
- *   - this.xxx interpolations          -> the member declaration
- *   - css classes (class= / classes(...)) -> the .class selector in style files
- * Falls back to VS Code's workspace symbol search when nothing else matches.
+ *   1. l-xx / PascalCase component tags → the @tag class declaration
+ *   2. this.xxx interpolations          → the member declaration
+ *   3. CSS class in class="..."         → the .class selector in css files
+ *   4. CSS class in classes({...}) keys → the .class selector in css files
+ *
+ * No fallback to workspace symbol search — only the above navigations are
+ * supported.
  */
 export function getDefinitionProvider(): vscode.DefinitionProvider {
   return {
@@ -120,9 +445,9 @@ export function getDefinitionProvider(): vscode.DefinitionProvider {
       const text = doc.getText();
       const offset = doc.offsetAt(position);
 
-      const range = findTemplateRanges(text).find(
-        (r) => offset >= r.start && offset <= r.end + 1
-      );
+      // Find the innermost (smallest) template range containing the cursor.
+      // This is critical for nested h`` templates inside forEach/ifTrue/etc.
+      const range = findInnermostTemplateRange(text, offset);
       if (!range) return undefined;
 
       const tags = tokenizeTags(text, range);
@@ -152,29 +477,25 @@ export function getDefinitionProvider(): vscode.DefinitionProvider {
           const member = findMember(doc, word.word);
           if (member) return member;
         }
+      }
 
-        // 3. CSS class under cursor.
-        const lineText = doc.lineAt(position.line).text;
-        const nearClass =
-          lineText.includes("class=") ||
-          lineText.includes("classes(") ||
-          /\./.test(word.word) ||
-          lineText.includes("styles(");
-        if (nearClass) {
-          const css = await findCssClass(word.word);
-          if (css) return css;
+      // 3. CSS class in class="..." attribute.
+      for (const tag of tags) {
+        if (tag.kind !== "open") continue;
+        if (offset < tag.start || offset > tag.tagEnd) continue;
+        const cls = classInAttribute(tag, text, offset);
+        if (cls) {
+          return findCssClass(doc, cls.className);
         }
       }
 
-      // 4. Fallback: workspace symbol search.
-      if (word) {
-        const symbols = await vscode.commands.executeCommand<
-          vscode.SymbolInformation[]
-        >("vscode.executeWorkspaceSymbolProvider", word.word);
-        if (symbols && symbols.length) {
-          return symbols.map(
-            (s) => new vscode.Location(s.location.uri, s.location.range.start)
-          );
+      // 4. CSS class in classes({...}) directive keys.
+      for (const tag of tags) {
+        if (tag.kind !== "open") continue;
+        if (offset < tag.start || offset > tag.tagEnd) continue;
+        const key = classesKeyInDirective(text, tag, offset);
+        if (key) {
+          return findCssClass(doc, key.key);
         }
       }
 
@@ -182,4 +503,3 @@ export function getDefinitionProvider(): vscode.DefinitionProvider {
     },
   };
 }
-
