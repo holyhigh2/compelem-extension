@@ -1,0 +1,45 @@
+{
+  "name": "vite-plugin-compelem-strip-comments",
+  "version": "0.1.0",
+  "author": "holyhigh2",
+  "description": "Vite plugin that strips HTML comments inside compelem h`` templates from TS/TSX sources at compile time.",
+  "type": "module",
+  "main": "./index.js",
+  "module": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "types": "./index.d.ts"
+    }
+  },
+  "keywords": [
+    "vite",
+    "vite-plugin",
+    "compelem",
+    "html",
+    "comments",
+    "strip",
+    "web-components"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holyhigh2/compelem-extension"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.copyFileSync('package.json','dist/package.json');fs.copyFileSync('README.md','dist/README.md')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "magic-string": "^0.30.10"
+  },
+  "peerDependencies": {
+    "vite": ">=5.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.2"
+  }
+}
