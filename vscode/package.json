@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
@@ -138,6 +138,19 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically insert \"\" after the `=` sign when typing a plain attribute (e.g. class=) inside h`` templates."
+        },
+        "compelem.completion.tailwind.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether typing inside a class=\"...\" attribute value in h`` templates suggests Tailwind CSS utility classes (only offered when the workspace has `tailwindcss` installed)."
+        },
+        "compelem.completion.tailwind.customClasses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra class names appended to the built-in Tailwind utility classes in class=\"...\" completion (e.g. custom theme / plugin classes)."
         },
         "compelem.diagnostics.enabled": {
           "type": "boolean",
@@ -285,7 +298,8 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "vsce package"
+    "package": "vsce package",
+    "generate:tailwind": "node scripts/generate-tailwind-data.mjs"
   },
   "devDependencies": {
     "@types/node": "^18.0.0",

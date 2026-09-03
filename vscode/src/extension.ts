@@ -12,6 +12,7 @@ import { toggleHtmlComment, toggleBlockComment } from "./htmlComment";
 import { getCompletionProvider } from "./completion";
 import { getDefinitionProvider } from "./definition";
 import { registerAutoClose } from "./autoClose";
+import { resetTailwindInstalledCache } from "./tailwind";
 import {
   initDiagnostics,
   scheduleDiagnostics,
@@ -71,19 +72,22 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   // --- providers -----------------------------------------------------------
+  // Trigger characters include all letters so that — even after the suggestion
+  // widget is dismissed (e.g. clicking elsewhere) — typing a letter such as
+  // `p` inside class="..." re-triggers the Tailwind class completions.
+  // Outside h`` templates the provider returns undefined, so this never
+  // produces stray suggestions in plain TS/JS code.
+  const letterTriggers = Array.from({ length: 26 }, (_, i) =>
+    String.fromCharCode(97 + i)
+  ).concat(Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)));
   context.subscriptions.push(
     vscode.languages.registerFoldingRangeProvider(TS_SELECTOR, getFoldingProvider()),
     vscode.languages.registerDocumentFormattingEditProvider(TS_SELECTOR, getFormatProvider()),
     vscode.languages.registerCompletionItemProvider(
       TS_SELECTOR,
       getCompletionProvider(),
-      "-",
-      "<",
-      ".",
-      " ",
-      "$",
-      "{",
-      "@"
+      ...["-", "<", ".", " ", "$", "{", "@", "/", "[", "]", ":"],
+      ...letterTriggers
     ),
     vscode.languages.registerDefinitionProvider(TS_SELECTOR, getDefinitionProvider())
   );
@@ -124,11 +128,16 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!e.affectsConfiguration("compelem")) return;
       refreshHighlightStyles();
       revalidateOpenDocuments();
+      // tailwindcss may have been installed/uninstalled — refresh the gate.
+      resetTailwindInstalledCache();
       const active = vscode.window.activeTextEditor;
       if (active) {
         applyHighlight(active);
         applyTagMatch(active);
       }
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      resetTailwindInstalledCache();
     })
   );
 

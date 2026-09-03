@@ -3,6 +3,7 @@ import { componentIndex } from "./componentIndex";
 import { CompelemConfig, getConfig, isComponentTag } from "./config";
 import { findTemplateRanges, findInnermostTemplateRange, TagInfo, tokenizeTags } from "./htmlParser";
 import { buildImportEdits } from "./imports";
+import { filterTailwindClasses, isTailwindInstalled } from "./tailwind";
 
 /**
  * Directives that can be used as directive attributes on HTML elements
@@ -631,13 +632,76 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
         }
       }
 
+      // --- Template context: innermost range, tags, open tag ----------------
+      const range = findInnermostTemplateRange(text, offset);
+      if (!range) return undefined;
+
+      const interpDepth = interpolationDepthBefore(text, range.start, offset);
+      const tags = tokenizeTags(text, range);
+      const openTag = tags.find((t) => {
+        if (t.kind !== "open") return false;
+        if (offset < t.nameEnd) return false;
+        // For closed tags (ending with '>'), cursor must be before '>'.
+        // For unclosed tags (still being typed), cursor can be at tagEnd.
+        const isClosed = text[t.tagEnd - 1] === ">";
+        return isClosed ? offset < t.tagEnd : offset <= t.tagEnd;
+      });
+
+      // --- Tailwind CSS classes inside a class="..." attribute value ---------
+      // Intercepts the attribute area BEFORE attribute-name completion so
+      // typing inside the quotes suggests utility classes (px-1/2/3, ...).
+      // Per project requirement: no `tailwindcss` in the workspace → no
+      // suggestions at all inside the class value.
+      if (cfg.completion.tailwind.enabled && openTag) {
+        // Value inner span: excludes the closing quote when the value is
+        // terminated so a cursor sitting right after the quote is not
+        // treated as "inside" the class value.
+        const classAttr = openTag.attrs.find((a) => {
+          if (a.key !== "class" || !a.hasValue || a.quoteStart < 0) return false;
+          if (offset < a.valueStart) return false;
+          const valueEnd =
+            text[a.end - 1] === '"' || text[a.end - 1] === "'"
+              ? a.end - 1
+              : a.end;
+          return offset <= valueEnd;
+        });
+        // Cursor inside `${...}` interpolation → leave to TS completions.
+        if (classAttr && interpDepth === 0) {
+          const valueStart = classAttr.valueStart;
+          const before = text.slice(valueStart, offset);
+          const lastWs = Math.max(
+            before.lastIndexOf(" "),
+            before.lastIndexOf("\t")
+          );
+          const tokenStart =
+            lastWs >= 0 ? valueStart + lastWs + 1 : valueStart;
+          const entered = text.slice(tokenStart, offset);
+          const replaceRange = new vscode.Range(
+            doc.positionAt(tokenStart),
+            position
+          );
+          if (!isTailwindInstalled()) return [];
+          const items: vscode.CompletionItem[] = [];
+          for (const cls of filterTailwindClasses(
+            entered,
+            cfg.completion.tailwind.customClasses
+          )) {
+            const item = new vscode.CompletionItem(
+              cls,
+              vscode.CompletionItemKind.Class
+            );
+            item.detail = "tailwind css";
+            item.insertText = cls;
+            item.range = replaceRange;
+            item.sortText = "0"; // prioritize over built-in TS completions
+            items.push(item);
+          }
+          return items;
+        }
+      }
+
       // --- directive completion
       if (cfg.completion.directives) {
-        const range = findInnermostTemplateRange(text, offset);
-        if (!range) return undefined;
-
-        const interpDepth = interpolationDepthBefore(text, range.start, offset);
-
         // Case 1: Inside ${...} interpolation → text-node directives.
         // These are function-call style directives used between HTML tags.
         if (interpDepth > 0) {
@@ -664,15 +728,6 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
         // directives + component props. Directives are interpolation-style
         // (e.g. <div ${show(this.visible)}>); props are `.xx` attributes
         // discovered from the component's `.d.ts` / `@prop` declarations.
-        const tags = tokenizeTags(text, range);
-        const openTag = tags.find((t) => {
-          if (t.kind !== "open") return false;
-          if (offset < t.nameEnd) return false;
-          // For closed tags (ending with '>'), cursor must be before '>'.
-          // For unclosed tags (still being typed), cursor can be at tagEnd.
-          const isClosed = text[t.tagEnd - 1] === ">";
-          return isClosed ? offset < t.tagEnd : offset <= t.tagEnd;
-        });
         if (openTag) {
           // Range of the attribute token being typed (optional leading '.'
           // so a typed '.' is replaced rather than doubled).

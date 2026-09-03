@@ -15,6 +15,7 @@ export interface CompelemConfig {
     autoCloseTags: boolean;
     autoInsertPropValue: boolean;
     autoInsertAttrQuotes: boolean;
+    tailwind: { enabled: boolean; customClasses: string[] };
   };
   diagnostics: {
     enabled: boolean;
@@ -105,6 +106,10 @@ export function getConfig(): CompelemConfig {
         "completion.autoInsertAttrQuotes",
         true
       ),
+      tailwind: {
+        enabled: c.get<boolean>("completion.tailwind.enabled", true),
+        customClasses: c.get<string[]>("completion.tailwind.customClasses", []),
+      },
     },
     diagnostics: {
       enabled: c.get<boolean>("diagnostics.enabled", true),
