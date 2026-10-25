@@ -32,7 +32,9 @@
 - 长标签会被拆分成每行一个属性；短元素（如 `<span>Hello</span>`）保持单行
 - 当你希望保留内置 TypeScript 格式化器作为默认文档格式化器时，可使用
   `Compelem: Format h`\` templates` 命令。
-- 可通过 `compelem.format.indentSize` 设置缩进空格数（默认 `0` 表示跟随编辑器的 `tabSize`）
+- 可通过 `compelem.format.indentSize` 设置缩进空格数（默认 `0` 表示跟随编辑器的
+  `tabSize`，也就是状态栏上那个 `Spaces: N`）。设为正数会对 `.ce` 文件**覆盖**该值，
+  此时再改状态栏的 `Spaces` 不会生效；两者不一致时扩展会在状态栏提示一次。
 - `.ce` 文件中，`<script>` / `<style>` / `<cssvar>` 的内容会交给 VS Code 自带的
   TypeScript / CSS 格式化器处理，并**在节标签下缩进一级**，与 `<template>` 保持一致。
   非 CSS 的 `<style>`（如 `lang="scss"`）只做缩进，不会交给 CSS 格式化器改写其嵌套结构。

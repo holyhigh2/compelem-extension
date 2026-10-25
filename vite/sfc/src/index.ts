@@ -8,6 +8,7 @@ import {
 } from '@compelem/compiler';
 import { parseSfc, SfcParseError } from './parser.js';
 import { checkScriptClasses } from './script-rules.js';
+import { createBaseResolver } from './base-resolver.js';
 import { generateCode } from './codegen.js';
 import {
   compileStyleBlocks,
@@ -97,15 +98,30 @@ export function compelemSfc(options: SfcPluginOptions = {}): Plugin {
         //     produce a blank component with a clean console — see
         //     `script-rules.ts` for the case table. A `.ce` without `<template>`
         //     is a plain module and is exempt.
-        const scriptIssues = checkScriptClasses(sections.script ?? '', {
+        //
+        //     Base-class resolution follows `import` edges (base-resolver.ts):
+        //     a base declared in another module used to be an unconditional
+        //     build error, which rejected the shape every real project has.
+        //     Verdicts that cannot be decided statically (alias imports, bare
+        //     packages) degrade to a warning — they never block the build.
+        const script = sections.script ?? '';
+        const scriptIssues = checkScriptClasses(script, {
           hasTemplate: !!sections.template,
+          resolveExternal: sections.script
+            ? createBaseResolver(id.split('?')[0], script)
+            : undefined,
         });
-        if (scriptIssues.length > 0) {
+        const scriptErrors = scriptIssues.filter(i => i.severity === 'error');
+        if (scriptErrors.length > 0) {
           throw new SfcParseError(
-            scriptIssues.map(i => i.message).join('\n\n'),
+            scriptErrors.map(i => i.message).join('\n\n'),
             code,
-            (sections.scriptOffset ?? 0) + scriptIssues[0].offset
+            (sections.scriptOffset ?? 0) + scriptErrors[0].offset
           );
+        }
+        for (const w of scriptIssues) {
+          if (w.severity !== 'warning') continue;
+          this.warn(`[vite-plugin-compelem-sfc] ${w.message}\n  in ${id}`);
         }
 
         // 2. Compile <style lang="scss"> / <style lang="sass"> into plain CSS,
@@ -227,5 +243,7 @@ export type {
   SfcStyleBlock,
   SfcStyleLang,
 } from './types.js';
-export { SfcParseError } from './parser.js';
+export { SfcParseError, parseSfc, resolveStyleGroups } from './parser.js';
+export type { SfcStyleGroup } from './parser.js';
+export { generateCode } from './codegen.js';
 export { SassUnavailableError, SfcStyleError } from './style-compiler.js';

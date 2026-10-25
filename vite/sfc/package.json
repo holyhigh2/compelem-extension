@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-compelem-sfc",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "holyhigh2",
   "description": "Vite plugin for compelem Single File Components (.ce files) with template, script, style, and cssvar sections.",
   "type": "module",

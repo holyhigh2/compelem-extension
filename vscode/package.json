@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
@@ -333,7 +333,7 @@
           "type": "integer",
           "default": 0,
           "minimum": 0,
-          "markdownDescription": "Number of spaces per indentation level when formatting `h`` ` templates. Set to `0` (default) to follow the editor's `#editor.tabSize#` / `#editor.insertSpaces#` settings. For example, set to `2` to always indent by 2 spaces regardless of the editor configuration."
+          "markdownDescription": "Number of spaces per indentation level for everything this extension lays out: the `<template>` body, and the indentation of the `<script>` / `<style>` / `<cssvar>` bodies. `0` (default) follows the editor you are looking at — the same number its status bar shows as `Spaces: N`, which already accounts for `#editor.tabSize#`, `#editor.insertSpaces#`, `.editorconfig` and `detectIndentation`. A positive value **overrides** it for `.ce` files; the status bar keeps showing the editor's own number, so when the two disagree the extension says so once in the status bar rather than silently ignoring your `Spaces` changes."
         },
         "compelem.directives.functions": {
           "type": "array",
@@ -387,7 +387,7 @@
     "watch": "npm run vendor && tsc -watch -p ./",
     "package": "vsce package",
     "generate:tailwind": "node scripts/generate-tailwind-data.mjs",
-    "vendor": "tsc ../vite/sfc/src/script-rules.ts --outDir out/vendor --module commonjs --target ES2020 --strict --skipLibCheck --moduleResolution node"
+    "vendor": "tsc ../vite/sfc/src/script-rules.ts ../vite/sfc/src/parser.ts ../vite/sfc/src/base-resolver.ts ../vite/sfc/src/types.ts --outDir out/vendor --rootDir ../vite/sfc/src --declaration --module commonjs --target ES2020 --strict --skipLibCheck --moduleResolution node"
   },
   "peerDependencies": {
     "compelem": "^0.30.0-beta.4"

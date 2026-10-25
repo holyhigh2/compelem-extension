@@ -63,6 +63,17 @@ export interface CeTypeCheckerConfig {
   options: TS.CompilerOptions;
   /** Rewrites bare module specifiers to absolute paths (see `moduleResolver.ts`). */
   resolve?: SpecResolver;
+  /**
+   * Declaration files to load as *root* files — normally
+   * `readAmbientRoots(ts, dir)`.
+   *
+   * Without them the program has exactly one root (the virtual `<script>`) and
+   * therefore no ambient module declarations at all: `declare module
+   * '*.scss?tmpl'` in `vite-env.d.ts` is invisible, and every bundler-only
+   * import in a `.ce` reports a bogus TS2307. Root files are the only way a
+   * `.d.ts` participates without being imported by something.
+   */
+  extraRoots?: readonly string[];
 }
 
 export interface CeTypeChecker {
@@ -93,6 +104,28 @@ export function virtualPathOf(sourcePath: string): string {
 }
 
 /**
+ * Parsed contents of the closest `tsconfig.json` above `dir`, or `undefined`
+ * when there is none (or it cannot be parsed).
+ */
+function parseProjectConfig(
+  ts: TypeScriptApi,
+  dir: string
+): { options: TS.CompilerOptions; fileNames: string[] } | undefined {
+  const found = ts.findConfigFile(dir, ts.sys.fileExists, "tsconfig.json");
+  if (!found) return undefined;
+  const read = ts.readConfigFile(found, ts.sys.readFile);
+  if (read.error) return undefined;
+  const parsed = ts.parseJsonConfigFileContent(
+    read.config,
+    ts.sys,
+    // `ts.getDirectoryPath` is no longer in TS 5.9's public typings —
+    // `path.dirname` is the exact same thing for an absolute config path.
+    path.dirname(found)
+  );
+  return { options: parsed.options, fileNames: parsed.fileNames };
+}
+
+/**
  * Compiler options of the closest `tsconfig.json` above `dir`, or a default set
  * when the workspace has none.
  */
@@ -100,19 +133,9 @@ export function readCompilerOptions(
   ts: TypeScriptApi,
   dir: string
 ): TS.CompilerOptions {
-  const found = ts.findConfigFile(dir, ts.sys.fileExists, "tsconfig.json");
-  if (found) {
-    const read = ts.readConfigFile(found, ts.sys.readFile);
-    if (!read.error) {
-      const parsed = ts.parseJsonConfigFileContent(
-        read.config,
-        ts.sys,
-        // `ts.getDirectoryPath` is no longer in TS 5.9's public typings —
-        // `path.dirname` is the exact same thing for an absolute config path.
-        path.dirname(found)
-      );
-      return { ...parsed.options, noEmit: true, allowNonTsExtensions: true };
-    }
+  const parsed = parseProjectConfig(ts, dir);
+  if (parsed) {
+    return { ...parsed.options, noEmit: true, allowNonTsExtensions: true };
   }
   return {
     target: ts.ScriptTarget.ES2020,
@@ -125,6 +148,88 @@ export function readCompilerOptions(
     noEmit: true,
     allowNonTsExtensions: true,
   };
+}
+
+/**
+ * The project's own *ambient* declaration files (`tsconfig` `include` ∩
+ * `*.d.ts`, minus `node_modules`), to be registered as root files of the
+ * private program.
+ *
+ * This is what makes ambient declarations reachable. `.ce` scripts routinely
+ * import bundler-only modules — `import s from './style.scss?tmpl'`,
+ * `import raw from './x.txt?raw'` — which TypeScript cannot resolve on its own;
+ * the project declares them in a hand-written `vite-env.d.ts` / `env.d.ts`, and
+ * a `.d.ts` only joins a program when something imports it **or** when it is a
+ * root file. The virtual `<script>` imports nothing of the sort, so without
+ * this list the declarations are silently absent and every such import reports
+ * `TS2307`.
+ *
+ * ## Why declaration files that shadow a real source are excluded
+ *
+ * `<dir>/Foo.d.ts` next to `<dir>/Foo.ce` is the *generated* declaration of
+ * that component (`scripts/gen-ce-types.mjs`). Registering it as a root hands
+ * the program a second identity for the class the virtual `<script>` already
+ * declares, and the two carry distinct `#private` brands. The ambient shims we
+ * actually want are exactly the `.d.ts` files that shadow nothing.
+ *
+ * (The twin can still reach the program through a real `.ts` that imports it —
+ * `CheckboxGroup.ts` does `import { Checkbox } from './Checkbox'`, which lands
+ * on `Checkbox.d.ts`. That residual case is handled by
+ * {@link isGeneratedTwinMismatch}.)
+ */
+export function readAmbientRoots(ts: TypeScriptApi, dir: string): string[] {
+  const parsed = parseProjectConfig(ts, dir);
+  if (!parsed) return [];
+  /** Source extensions whose `.d.ts` twin is a generated declaration, not a shim. */
+  const shadowed = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "ce"];
+  return parsed.fileNames
+    .map(norm)
+    .filter(
+      (file) =>
+        /\.d\.[mc]?ts$/i.test(file) &&
+        !file.includes("/node_modules/") &&
+        !shadowed.some((ext) =>
+          ts.sys.fileExists(`${file.replace(/\.d\.[mc]?ts$/i, "")}.${ext}`)
+        )
+    );
+}
+
+/**
+ * `Argument of type 'this' is not assignable to parameter of type 'Foo'` where
+ * `Foo` is the generated twin of a `.ce` file next to the one being checked.
+ *
+ * The generated `Foo.d.ts` is derived from `Foo.ce`, so the *code* cannot be
+ * wrong here: the two `Foo` classes are the same class seen twice, once as the
+ * virtual `<script>` module and once as the declaration file. TypeScript still
+ * rejects the handover because each copy has its own `#private` brand / its own
+ * inferred `render()` return, and that surfaces the moment a `.ce` passes
+ * `this` to a `.ts` helper typed by the declaration file
+ * (`CheckboxGroup.ts`'s `_addChild(checkbox: Checkbox)`).
+ *
+ * Kept deliberately narrow — only 2345 (argument not assignable), only when the
+ * left side is literally `this`, and only when `<dir>/<Type>.ce` exists beside
+ * the checked file. A stale generated declaration then also cannot raise alarm,
+ * which is right: the `.d.ts` is what would need regenerating.
+ */
+function isGeneratedTwinMismatch(
+  ts: TypeScriptApi,
+  diag: TS.Diagnostic,
+  sourcePath: string
+): boolean {
+  if (diag.code !== 2345) return false;
+  const message =
+    typeof diag.messageText === "string"
+      ? diag.messageText
+      : diag.messageText.messageText;
+  const matched = /Argument of type 'this' is not assignable to parameter of type '([^']+)'/.exec(
+    message
+  );
+  if (!matched) return false;
+  const dir = path.dirname(sourcePath);
+  return (
+    ts.sys.fileExists(path.join(dir, `${matched[1]}.ce`)) &&
+    ts.sys.fileExists(path.join(dir, `${matched[1]}.d.ts`))
+  );
 }
 
 /**
@@ -163,26 +268,75 @@ export function createCeTypeChecker(
    */
   let versionSeq = 0;
   const snapshots = new Map<string, TS.IScriptSnapshot>();
+  /**
+   * Disk-backed snapshots, tagged with the mtime they were read at.
+   *
+   * They cannot be cached unconditionally like the view snapshots: the extra
+   * roots (`vite-env.d.ts` and friends) are files the user edits *while the
+   * checker lives*, adding a declaration for a new asset query. With a constant
+   * version the language service would never re-read them and the freshly
+   * declared module would stay "missing" until the window reloads.
+   */
+  const diskSnapshots = new Map<
+    string,
+    { mtime: number; snap: TS.IScriptSnapshot }
+  >();
+
+  const modifiedTime = (fileName: string): number | undefined => {
+    const time = ts.sys.getModifiedTime?.(fileName);
+    return time ? time.getTime() : undefined;
+  };
+
+  /** Root files that actually exist right now (a stale `tsconfig` may list none). */
+  const extraRoots = (config.extraRoots ?? []).map(norm).filter((file) =>
+    ts.sys.fileExists(file)
+  );
+  const extraRootSet = new Set(extraRoots);
 
   const host: TS.LanguageServiceHost = {
-    getScriptFileNames: () => [...views.keys()],
+    getScriptFileNames: () => [...extraRoots, ...views.keys()],
     getScriptVersion: (fileName) => {
-      const v = views.get(norm(fileName));
-      return v ? String(v.version) : "0";
+      const key = norm(fileName);
+      const v = views.get(key);
+      if (v) return String(v.version);
+      // Only the declaration roots are re-stat'ed: they are the files the user
+      // edits under our feet (see `diskSnapshots`). Statting every library file
+      // on each keystroke would be pure waste — they keep version "0".
+      if (extraRootSet.has(key)) {
+        const mtime = modifiedTime(fileName);
+        return mtime === undefined ? "0" : `d${mtime}`;
+      }
+      return "0";
     },
     getScriptSnapshot: (fileName) => {
       const key = norm(fileName);
-      const hit = snapshots.get(key);
-      if (hit) return hit;
       const view = views.get(key);
       if (view) {
+        const hit = snapshots.get(key);
+        if (hit) return hit;
         const snap = ts.ScriptSnapshot.fromString(view.content);
         snapshots.set(key, snap);
         return snap;
       }
-      return ts.sys.fileExists(fileName)
-        ? ts.ScriptSnapshot.fromString(ts.sys.readFile(fileName) ?? "")
-        : undefined;
+      if (extraRootSet.has(key)) {
+        const mtime = modifiedTime(fileName);
+        if (mtime === undefined) return undefined;
+        const cached = diskSnapshots.get(key);
+        if (cached && cached.mtime === mtime) return cached.snap;
+        const text = ts.sys.readFile(fileName);
+        if (text === undefined) return undefined;
+        const snap = ts.ScriptSnapshot.fromString(text);
+        diskSnapshots.set(key, { mtime, snap });
+        return snap;
+      }
+      // Libraries and imported project sources: read once, keep for the
+      // lifetime of the checker (the pre-existing behaviour).
+      const hit = snapshots.get(key);
+      if (hit) return hit;
+      if (!ts.sys.fileExists(fileName)) return undefined;
+      const snap = ts.ScriptSnapshot.fromString(ts.sys.readFile(fileName) ?? "");
+      snapshots.set(key, snap);
+      return snap;
     },
     getCurrentDirectory: () => config.rootDir,
     getCompilationSettings: () => config.options,
@@ -237,6 +391,7 @@ export function createCeTypeChecker(
         // already has its own diagnostics from the built-in service.
         if (diag.file && norm(diag.file.fileName) !== key) continue;
         if (isUnresolvableCeImport(diag)) continue;
+        if (isGeneratedTwinMismatch(ts, diag, sourcePath)) continue;
         const start = mapFromVirtual(view.anchors, diag.start);
         const end = mapFromVirtual(view.anchors, diag.start + diag.length);
         // Same rule as the forwarders: drop rather than misplace.
@@ -255,6 +410,7 @@ export function createCeTypeChecker(
       service.dispose();
       views.clear();
       snapshots.clear();
+      diskSnapshots.clear();
     },
   };
 }

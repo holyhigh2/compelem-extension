@@ -5,6 +5,7 @@ import { getConfig, isComponentTag } from "./config";
 import { checkDecorators, scanCode } from "./decoratorChecks";
 import {
   createCeTypeChecker,
+  readAmbientRoots,
   readCompilerOptions,
   type CeDiagnostic,
   type CeTypeChecker,
@@ -276,6 +277,10 @@ function checkerFor(doc: vscode.TextDocument): CeTypeChecker | undefined {
       rootDir: rootPath,
       options: readCompilerOptions(ts, rootPath),
       resolve: createSpecifierResolver(doc.uri.fsPath),
+      // Ambient declarations (`declare module '*.scss?tmpl'`, …) live in the
+      // project's own `.d.ts` files and only join a program as *root* files —
+      // see `readAmbientRoots`.
+      extraRoots: readAmbientRoots(ts, rootPath),
     });
     checkers.set(key, checker);
   }

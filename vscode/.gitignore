@@ -4,3 +4,6 @@ out/
 .vscode/
 package-lock.json
 .workbuddy/
+# Ad-hoc probes (`node .tmp-probe/indent-probe.js`). `.vscodeignore` already
+# keeps them out of the VSIX; this keeps them out of `git status` too.
+.tmp-probe/

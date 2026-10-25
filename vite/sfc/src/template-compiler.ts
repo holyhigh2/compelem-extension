@@ -44,10 +44,17 @@ function compileHtmlTemplate(template: string): string {
 
   const content = contentLines.join('\n');
 
-  // Build the render method
+  // Build the render method.
+  //
+  // The template body almost always starts with indentation (the author wrote
+  // `<div>` indented inside <template>), so gluing it straight after `h\``
+  // produced `return h\`  <div` — syntactically fine, but every generated file
+  // started with the tag on the same line as the backtick. A leading newline
+  // keeps the backtick alone, which is what the hand-written `.ts` components
+  // look like.
   const parts: string[] = [];
   parts.push('  render() {');
-  parts.push(`    return h\`${content}\``);
+  parts.push(`    return h\`${content.startsWith('\n') ? '' : '\n'}${content}\``);
   parts.push('  }');
 
   return parts.join('\n');

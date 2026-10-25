@@ -9,11 +9,38 @@ import {
   TagInfo,
   TemplateRange,
   VOID_TAGS,
+  type CeSection,
 } from "./htmlParser";
-import { forwardRangeFormat } from "./embedded";
+import { formatSectionBody, forwardRangeFormat } from "./embedded";
+import { effectiveIndent, indentOverrideConflict } from "./indent";
 
 /** A tag is broken across several lines once its single-line form exceeds this. */
 const MAX_LINE = 110;
+
+/**
+ * 已经提示过的「`compelem.format.indentSize` 压住编辑器缩进」组合，键是
+ * `uri#configured/editorTabSize` —— 同一文档同一对数字只提示一次，改设置后
+ * 组合变了会重新提示。
+ */
+const warnedIndentConflicts = new Set<string>();
+
+/**
+ * 状态栏的 `Spaces: N` 被 `compelem.format.indentSize` 覆盖时提示一次。
+ *
+ * 覆盖是允许的，但**不能是隐形的**：用户看到状态栏写的 4，去改状态栏又没有
+ * 任何反应，会以为扩展坏了（实测发生过）。提示只走状态栏，不弹模态。
+ */
+function warnIndentOverride(doc: vscode.TextDocument): void {
+  const conflict = indentOverrideConflict(doc);
+  if (!conflict) return;
+  const key = `${doc.uri.toString()}#${conflict.configured}/${conflict.editorTabSize}`;
+  if (warnedIndentConflicts.has(key)) return;
+  warnedIndentConflicts.add(key);
+  vscode.window.setStatusBarMessage(
+    `CompElem: 缩进按 compelem.format.indentSize=${conflict.configured}，未使用编辑器的 Spaces:${conflict.editorTabSize}；把它设为 0 即跟随编辑器。`,
+    6000
+  );
+}
 
 /**
  * A piece of a `h\`\`` template.
@@ -52,6 +79,56 @@ function dedent(s: string): string {
   return [lines[0], ...lines.slice(1).map((l) => l.slice(min))].join("\n");
 }
 
+/**
+ * `dedent` for an interpolation's source text, where the lines that belong to a
+ * nested template literal do not vote on the common prefix.
+ *
+ * The expression is re-rendered as a whole and its template bodies are
+ * regenerated from scratch, so their current indentation carries no information
+ * — but it would still drag `min` down on every pass, and `min` decides how far
+ * the *expression's own* lines get dedented before the caller re-indents them.
+ * Excluding the bodies keeps that baseline pinned to the code we actually keep,
+ * which is what makes the second save a no-op.
+ *
+ * Each remaining line is still cut by at most its own indent, so an excluded
+ * line can never lose characters to a larger `min`.
+ */
+function dedentExpr(s: string): string {
+  const lines = s.split("\n");
+  if (lines.length < 2) return s;
+
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const inside = new Array<boolean>(lines.length).fill(false);
+  for (const r of topLevelTemplateRanges(s, false)) {
+    for (let i = 1; i < lines.length; i++) {
+      // A line *starting* strictly inside the literal is body — including the
+      // one that carries the closing backtick. The opening line stays a voter:
+      // it is where the depth we are measuring comes from.
+      if (starts[i] > r.start && starts[i] < r.end) inside[i] = true;
+    }
+  }
+
+  let min = Infinity;
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].trim() || inside[i]) continue;
+    const lead = /^[ \t]*/.exec(lines[i])![0].length;
+    if (lead < min) min = lead;
+  }
+  if (!isFinite(min) || min === 0) return s;
+  return [
+    lines[0],
+    ...lines.slice(1).map((l) => {
+      const lead = /^[ \t]*/.exec(l)![0].length;
+      return l.slice(Math.min(min, lead));
+    }),
+  ].join("\n");
+}
+
 /** How many indent units the given leading whitespace represents. */
 function indentDepth(lead: string, indentUnit: string): number {
   if (indentUnit === "\t") return (lead.match(/\t/g) || []).length;
@@ -63,6 +140,31 @@ function indentDepth(lead: string, indentUnit: string): number {
 function lineLead(text: string, offset: number): string {
   const start = text.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
   return /^[ \t]*/.exec(text.slice(start))![0];
+}
+
+/**
+ * Every line ending as a single `\n`.
+ *
+ * A section body is formatted *as a standalone document*, and a document has
+ * exactly one EOL: the editor's text model normalises a lone `\n` inside a CRLF
+ * buffer to `\r\n`. That silently changes the text length, so a formatter answer
+ * whose ranges were computed on the normalised document no longer lines up with
+ * the body we splat it into — the defect was one character eaten per save (see
+ * `formatSectionBody`). Feeding the foreign formatter LF text and converting the
+ * result back to the document's EOL keeps both sides identical by construction.
+ */
+function toLf(s: string): string {
+  return s.replace(/\r\n?/g, "\n");
+}
+
+/** {@link toLf} in reverse: emit `\n` as the document's own line ending. */
+function toEol(s: string, eol: string): string {
+  return toLf(s).replace(/\n/g, eol);
+}
+
+/** The line ending of `doc`, spelled as a string. */
+function docEol(doc: vscode.TextDocument): string {
+  return doc.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
 }
 
 /**
@@ -214,15 +316,22 @@ function renderExpr(
   end: number,
   indentUnit: string
 ): string {
-  let raw = dedent(text.slice(start, end));
+  let raw = dedentExpr(text.slice(start, end));
   // A nested `h\`\`` is always the HTML flavour, whatever the outer body is.
   const nested = topLevelTemplateRanges(raw, false).sort(
     (a, b) => b.start - a.start
   );
   for (const r of nested) {
     if (raw[r.end] !== "`") continue; // unterminated — leave alone
-    const depth = indentDepth(lineLead(raw, r.start), indentUnit);
-    const content = formatTemplateContent(raw, r, depth, indentUnit);
+    // Depth 0, never "the column the backtick happens to sit at".
+    //
+    // The whole of `raw` is indented wholesale by the caller (`push` adds the
+    // node's depth, `formatTemplateContent` adds its pad), so any *absolute*
+    // column read back here is one level deeper on the next pass — the source
+    // already carries this pass's indentation. `List.ce` walked 16 → 20 → 24
+    // spaces that way. A template's content is generated from scratch, so
+    // anchoring it at the interpolation itself is both correct and stable.
+    const content = formatTemplateContent(raw, r, 0, indentUnit);
     raw = raw.slice(0, r.start) + content + raw.slice(r.end);
   }
   return raw;
@@ -346,7 +455,7 @@ function tryInline(
  * The formatted replacement for the *content* of a template (everything
  * between the two backticks, or between `<template>` and `</template>`),
  * indented relative to `baseDepth` — the depth of the line the opening
- * `` h` `` sits on.
+ * `` h` `` sits on. Interpolations always pass `0`: see `renderExpr`.
  */
 function formatTemplateContent(
   text: string,
@@ -376,18 +485,17 @@ function formatTemplateContent(
 // public API
 // ---------------------------------------------------------------------------
 
-function currentIndentUnit(): string {
-  // An explicit `compelem.format.indentSize` (> 0) always wins; otherwise we
-  // fall back to the editor's tabSize / insertSpaces so the formatter blends
-  // in with the surrounding TypeScript by default.
-  const cfg = getConfig();
-  if (cfg.format.indentSize > 0) {
-    return " ".repeat(cfg.format.indentSize);
-  }
-  const editorCfg = vscode.workspace.getConfiguration("editor");
-  const insertSpaces = editorCfg.get<boolean>("insertSpaces", true);
-  const tabSize = editorCfg.get<number>("tabSize", 2);
-  return insertSpaces ? " ".repeat(tabSize) : "\t";
+/**
+ * The indent unit used to re-lay-out **our own** skeleton (the `<template>`
+ * levels and the pad in front of each embedded section).
+ *
+ * Always `effectiveIndent(doc).unit` — never a second opinion. `embedded.ts`
+ * feeds the same object's `tabSize` / `insertSpaces` to VS Code's CSS and
+ * TypeScript formatters, which is what keeps a `<style>` block from using one
+ * width for its pad and another for its contents.
+ */
+function indentUnitFor(doc?: vscode.TextDocument): string {
+  return effectiveIndent(doc).unit;
 }
 
 /**
@@ -401,6 +509,7 @@ function computeTagTemplateEdits(
   indentUnit: string
 ): vscode.TextEdit[] {
   const edits: vscode.TextEdit[] = [];
+  const eol = docEol(doc);
   for (const r of topLevelTemplateRanges(text, false)) {
     if (text[r.end] !== "`") continue; // unterminated template
     const baseDepth = indentDepth(lineLead(text, r.start), indentUnit);
@@ -410,6 +519,9 @@ function computeTagTemplateEdits(
     } catch {
       continue; // never break formatting because of one bad template
     }
+    // Compared (and emitted) in the document's EOL — a CRLF document would
+    // otherwise look "unformatted" on every pass and be rewritten forever.
+    content = toEol(content, eol);
     if (content === text.slice(r.start, r.end)) continue;
     edits.push(
       vscode.TextEdit.replace(
@@ -454,6 +566,7 @@ function computeCeTemplateEdits(
   } catch {
     return [];
   }
+  content = toEol(content, docEol(doc));
   if (content === text.slice(section.contentStart, section.contentEnd)) {
     return [];
   }
@@ -475,7 +588,7 @@ function computeCeTemplateEdits(
  */
 export function computeTemplateEdits(
   doc: vscode.TextDocument,
-  indentUnit = currentIndentUnit()
+  indentUnit = indentUnitFor(doc)
 ): vscode.TextEdit[] {
   const text = doc.getText();
   return doc.languageId === "compelem-ce"
@@ -521,36 +634,112 @@ export function reindentBlock(text: string, pad: string): string {
  * document that starts at `baseStart`. Edits that fall outside the slice are
  * dropped rather than shifted — a formatter answer for a different range means
  * we cannot trust the offsets.
+ *
+ * The implementation lives in `embedded.ts` next to the body-only formatter,
+ * which needs the same overlay against a virtual document.
  */
-function applyEdits(
-  doc: vscode.TextDocument,
-  base: string,
-  baseStart: number,
-  edits: readonly vscode.TextEdit[]
-): string {
-  const spans = edits
-    .map((e) => ({
-      start: doc.offsetAt(e.range.start) - baseStart,
-      end: doc.offsetAt(e.range.end) - baseStart,
-      text: e.newText,
-    }))
-    .filter((s) => s.start >= 0 && s.end <= base.length && s.start <= s.end)
-    .sort((a, b) => a.start - b.start);
-
-  let out = "";
-  let cursor = 0;
-  for (const s of spans) {
-    if (s.start < cursor) continue; // overlapping edit — keep the first
-    out += base.slice(cursor, s.start) + s.text;
-    cursor = s.end;
-  }
-  return out + base.slice(cursor);
-}
 
 /** `lang` of a `<style>` opening tag, lowercased (`css` when absent). */
 function styleLang(openTag: string): string {
   const m = /\blang\s*=\s*["']?([\w-]+)/i.exec(openTag);
   return (m?.[1] ?? "css").toLowerCase();
+}
+
+/**
+ * Remove the common leading indentation of **every** line, including the first.
+ *
+ * `dedent` above deliberately skips line 0 (a `h\`\`` body starts on the
+ * template's first line), but a section body is a complete snippet: its first
+ * line is real CSS / TS and must be dedented too, or the foreign formatter
+ * copies that one indent onto all the others.
+ */
+function dedentAll(s: string): string {
+  const lines = s.split("\n");
+  let min = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const lead = /^[ \t]*/.exec(line)![0].length;
+    if (lead < min) min = lead;
+  }
+  if (!Number.isFinite(min) || min === 0) return s;
+  return lines.map((line) => (line.trim() ? line.slice(min) : "")).join("\n");
+}
+
+/**
+ * Body text with the newlines that hug the tags stripped and every line at
+ * column 0 — the shape a foreign formatter expects.
+ *
+ * LF first, always: `dedentAll` splits on `\n` and re-joins with `\n`, so a CRLF
+ * input would come back **mixed** (`\r\n` inside the lines, `\n` at the joins)
+ * and the standalone document built from it would normalise that lone `\n` back
+ * to `\r\n`, growing by one character per join. See {@link toLf}.
+ */
+function bodySnippet(body: string): string {
+  return dedentAll(toLf(body).replace(/^\n+/, "").replace(/\s+$/, ""));
+}
+
+/**
+ * Put the formatted body back between its tags: exactly one newline on each
+ * side.
+ *
+ * This is the shape a `.ce` is supposed to have — `<style scope="inner">` alone
+ * on its line, body below, `</style>` alone on its line. The SFC parser tolerates
+ * a body that starts on the tag line, but only as a rescue: the canonical shape
+ * is what every other tool (the plugin's own error positions, diffing, the
+ * grammar) assumes.
+ *
+ * So the two newlines are written here rather than copied from the input — a
+ * replacement that begins with the first CSS rule instead of a newline is
+ * spliced **onto the opening tag** (`<style scope="inner">  :host(…) {`), which
+ * is the damage a range-mapped formatter answer used to cause. Writing the shape
+ * unconditionally also *repairs* a file that was already mangled.
+ */
+function ensureBodyShape(formatted: string): string {
+  return "\n" + formatted.replace(/^\n+/, "").replace(/\s+$/, "") + "\n";
+}
+
+/**
+ * The formatted text of one section body.
+ *
+ * Every body that has a language service goes through a **body-only** document
+ * (`formatSectionBody`), never through a range of the source file.
+ *
+ * ## Why `<script>` had to stop using the range path
+ *
+ * `forwardRangeFormat` formats a **synthetic** document built by
+ * `buildScriptVirtual`: the source is wrapped in a class body and padded so that
+ * completion / hover see `this` and the injected members. That injected nesting
+ * is one level deeper than the source, and the TypeScript formatter faithfully
+ * indents every **template literal body** (`css\`…\``, plain `` `…` ``) relative
+ * to the statement it sits in. Each pass therefore came back one level deeper
+ * than it went in; mapped back to the source and re-padded, `Board.ce` grew by
+ * 2 spaces per line **per save, forever** (measured: 21913 → 24370 → 24418 →
+ * 24466 → 24514). The map itself was lossy too — `Table.ce` lost the `i` of
+ * `import` on the second pass.
+ *
+ * Formatting needs no type information, so the body is handed over verbatim:
+ * identical text in, identical text out, and the anchor mapping disappears
+ * along with the whole class of off-by-N defects.
+ *
+ * Two cases do **not** get a language service:
+ *  - a non-CSS `<style>` (`lang="scss"`) — the CSS formatter would rewrite its
+ *    nesting — so it only gets the local dedent;
+ *  - `<cssvar>`, which no formatter claims.
+ */
+async function formatSectionBodyText(
+  doc: vscode.TextDocument,
+  section: CeSection,
+  base: string
+): Promise<string> {
+  const snippet = bodySnippet(base);
+  if (section.name === "style") {
+    if (styleLang(section.openTag) !== "css") return snippet;
+    return (await formatSectionBody(doc, "style", snippet)) ?? snippet;
+  }
+  if (section.name === "script") {
+    return (await formatSectionBody(doc, "script", snippet)) ?? snippet;
+  }
+  return base;
 }
 
 /**
@@ -567,6 +756,9 @@ function styleLang(openTag: string): string {
  *    the *result*, including when the formatter reports "already tidy" (an
  *    empty edit list), which is the common case for a body that is already
  *    column-0 clean.
+ *
+ * Every edit replaces **exactly** `[contentStart, contentEnd)` — the tags are
+ * never part of a replacement, so no formatter answer can eat a section.
  */
 export async function computeEmbeddedSectionEdits(
   doc: vscode.TextDocument,
@@ -577,37 +769,33 @@ export async function computeEmbeddedSectionEdits(
 
   const text = doc.getText();
   const out: vscode.TextEdit[] = [];
+  const eol = docEol(doc);
 
   for (const section of findCeSections(text)) {
     if (!EMBEDDED_SECTION_NAMES.has(section.name)) continue;
     if (section.contentEnd <= section.contentStart) continue;
-    // A non-CSS <style lang="scss"> body is not CSS: the CSS formatter would
-    // either refuse it or (worse) rewrite its nesting. Only the indent pass is
-    // safe there.
-    const foreignOk =
-      section.name !== "style" || styleLang(section.openTag) === "css";
 
     const base = text.slice(section.contentStart, section.contentEnd);
-    const range = new vscode.Range(
-      doc.positionAt(section.contentStart),
-      doc.positionAt(section.contentEnd)
-    );
-
-    let formatted = base;
-    if (foreignOk) {
-      const edits = await forwardRangeFormat(doc, range);
-      if (edits && edits.length) {
-        formatted = applyEdits(doc, base, section.contentStart, edits);
-      }
-    }
+    const formatted = await formatSectionBodyText(doc, section, base);
 
     const pad =
       cfg.embeddedIndent === "flush"
         ? ""
         : indentUnit.repeat(indentDepth(lineLead(text, section.contentStart), indentUnit) + 1);
-    const finalText = reindentBlock(formatted, pad);
+    // Emitted in the document's own EOL: `base` has it, so the "already tidy"
+    // comparison below is exact. A LF-only answer against a CRLF document would
+    // otherwise differ on every save and rewrite the section forever.
+    const finalText = toEol(ensureBodyShape(reindentBlock(formatted, pad)), eol);
     if (finalText !== base) {
-      out.push(vscode.TextEdit.replace(range, finalText));
+      out.push(
+        vscode.TextEdit.replace(
+          new vscode.Range(
+            doc.positionAt(section.contentStart),
+            doc.positionAt(section.contentEnd)
+          ),
+          finalText
+        )
+      );
     }
   }
   return out;
@@ -633,7 +821,8 @@ export function getFormatProvider(): vscode.DocumentFormattingEditProvider &
     range?: vscode.Range
   ): Promise<vscode.TextEdit[]> => {
     if (!getConfig().format.enabled) return [];
-    const indentUnit = currentIndentUnit();
+    warnIndentOverride(doc);
+    const indentUnit = indentUnitFor(doc);
     const edits = computeTemplateEdits(doc, indentUnit);
     if (doc.languageId !== "compelem-ce") return edits;
 

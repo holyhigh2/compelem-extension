@@ -48,8 +48,6 @@
  */
 
 import * as vscode from "vscode";
-import { getConfig } from "./config";
-import { createSpecifierResolver } from "./moduleResolver";
 import {
   buildCssvarVirtual,
   buildScriptVirtual,
@@ -64,6 +62,9 @@ import {
   type VirtualDoc,
   type VirtualKind,
 } from "./ceSource";
+import { getConfig } from "./config";
+import { effectiveIndent } from "./indent";
+import { createSpecifierResolver } from "./moduleResolver";
 
 /** URI scheme of the synthetic documents. */
 export const EMBEDDED_SCHEME = "compelem-embedded";
@@ -276,11 +277,11 @@ function remapItem(
 
   const edit = item.textEdit as unknown as
     | {
-        newText: string;
-        range?: RangeSpec;
-        insert?: vscode.Range;
-        replace?: vscode.Range;
-      }
+      newText: string;
+      range?: RangeSpec;
+      insert?: vscode.Range;
+      replace?: vscode.Range;
+    }
     | undefined;
   if (edit && typeof edit.newText === "string") {
     insertText = edit.newText;
@@ -526,6 +527,109 @@ export async function forwardHover(
 // ---------------------------------------------------------------------------
 
 /**
+ * Overlay `edits` onto `base`, a slice of `doc` that starts at `baseStart`.
+ *
+ * Edits that fall outside the slice are dropped rather than clamped — an answer
+ * computed for a different range means we cannot trust its offsets.
+ */
+export function applyTextEdits(
+  doc: vscode.TextDocument,
+  base: string,
+  edits: readonly vscode.TextEdit[],
+  baseStart = 0
+): string {
+  const spans = edits
+    .map((e) => ({
+      start: doc.offsetAt(e.range.start) - baseStart,
+      end: doc.offsetAt(e.range.end) - baseStart,
+      text: e.newText,
+    }))
+    .filter((s) => s.start >= 0 && s.end <= base.length && s.start <= s.end)
+    .sort((a, b) => a.start - b.start);
+
+  let out = "";
+  let cursor = 0;
+  for (const s of spans) {
+    if (s.start < cursor) continue; // overlapping edit — keep the first
+    out += base.slice(cursor, s.start) + s.text;
+    cursor = s.end;
+  }
+  return out + base.slice(cursor);
+}
+
+/**
+ * Format one section body **as a standalone file** and return the new text.
+ *
+ * Why a dedicated document instead of forwarding a range of the source file
+ * (which is what `<script>` still does): the CSS formatter answers a range
+ * request with a single edit that spans **whole lines** — measured, for
+ * `<style scope="inner">\n:host(…) {…}\n</style>` it returns
+ * `Range(line 216, col 0) … Range(line 218, col 8)`, i.e. it owns the
+ * `<style>` and `</style>` lines too. Two consequences, both bad:
+ *
+ *  - every such edit starts *before* the body, so `applyEdits` drops it and
+ *    `<style>` was in fact never formatted (only re-indented);
+ *  - any path that applies it verbatim (the *selection* formatter does) eats
+ *    the section tags, which is how `<style scope="inner">  :host(…) {` with a
+ *    lost `}` — CSS silently gone from the build — gets produced.
+ *
+ * Formatting a document that *contains only the body* makes both impossible:
+ * the answer can only describe the body, and it is applied to the body.
+ *
+ * The caller passes an already **dedented** body (column 0), because the CSS
+ * formatter copies the first line's indentation onto every line it emits — a
+ * body indented by the SFC layout comes back with that indent baked in.
+ */
+export async function formatSectionBody(
+  source: vscode.TextDocument,
+  kind: "script" | "style",
+  body: string
+): Promise<string | undefined> {
+  if (!getConfig().format.embeddedSections) return undefined;
+  if (isEmbeddedUri(source.uri)) return undefined;
+
+  const virtual: VirtualDoc = {
+    content: body,
+    languageId: kind === "script" ? "typescript" : "css",
+    // No mapping back: the answer replaces the body wholesale.
+    anchors: [{ origStart: 0, virtStart: 0, length: body.length }],
+  };
+
+  const doc = await openVirtualDoc(
+    source,
+    kind === "script" ? "fmt-script" : "fmt-style",
+    virtual
+  );
+  if (!doc) return undefined;
+
+  // Same source as the skeleton's indent — see `indent.ts`. Reading
+  // `editor.tabSize` here used to disagree with `compelem.format.indentSize`
+  // (a user-set 2 against the default 4), so a `<style>` block got a 2-space
+  // pad and 4-space contents in the same file.
+  const editorCfg = effectiveIndent(source);
+  const options: vscode.FormattingOptions = {
+    tabSize: editorCfg.tabSize,
+    insertSpaces: editorCfg.insertSpaces,
+  };
+
+  let edits: vscode.TextEdit[] | undefined;
+  try {
+    edits = await vscode.commands.executeCommand<vscode.TextEdit[]>(
+      "vscode.executeFormatDocumentProvider",
+      doc.uri,
+      options
+    );
+  } catch {
+    return undefined;
+  }
+  // An empty answer means "already tidy" — hand back the input so the caller's
+  // indent pass still runs (that is what keeps `formatOnSave` idempotent).
+  if (!edits || !edits.length) return body;
+  if (doc.getText() !== body) return body;
+  return applyTextEdits(doc, body, edits);
+}
+
+/**
  * Ask the TypeScript / CSS formatter to format the `<script>` / `<style>`
  * section that contains `range`. Returns edits already expressed in source
  * coordinates, or `undefined` when the range is not in one of those sections.
@@ -555,10 +659,14 @@ export async function forwardRangeFormat(
   const doc = await openVirtualDoc(source, kind, virtual);
   if (!doc) return undefined;
 
-  const editorCfg = vscode.workspace.getConfiguration("editor", source.uri);
+  // Same source as the skeleton's indent — see `indent.ts`. Reading
+  // `editor.tabSize` here used to disagree with `compelem.format.indentSize`
+  // (a user-set 2 against the default 4), so a `<style>` block got a 2-space
+  // pad and 4-space contents in the same file.
+  const editorCfg = effectiveIndent(source);
   const options: vscode.FormattingOptions = {
-    tabSize: editorCfg.get<number>("tabSize", 2),
-    insertSpaces: editorCfg.get<boolean>("insertSpaces", true),
+    tabSize: editorCfg.tabSize,
+    insertSpaces: editorCfg.insertSpaces,
   };
 
   let edits: vscode.TextEdit[] | undefined;

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { docRangeAt } from "./utils";
 import { findCeSectionsColumn0 } from "./htmlParser";
 import { checkScriptClasses, type ScriptIssue } from "./vendor/script-rules";
+import { createBaseResolver } from "./vendor/base-resolver";
 
 /**
  * Build-time shape rules for the `<script>` section, surfaced in the editor.
@@ -51,9 +52,23 @@ export function ceScriptShapeDiagnostics(
       ? template.openStart
       : 0;
 
-  return checkScriptClasses(body, { hasTemplate: !!template }).map((issue) =>
-    toDiagnostic(doc, text, base, issue, sevError)
-  );
+  // Cross-file base resolution is what the build does too (see
+  // `vite/sfc/src/index.ts`), and skipping it here means *every* component
+  // whose base comes from an import — i.e. every real component — gets a
+  // `W-CE-CLASS-BASE-UNRESOLVED` warning in the editor that the build never
+  // prints. Same resolver, same file system, same verdict.
+  //
+  // Only `file:` documents can be resolved: an untitled buffer has no
+  // directory to resolve `./RangeInput` against.
+  const resolveExternal =
+    doc.uri.scheme === "file" && body
+      ? createBaseResolver(doc.uri.fsPath, body)
+      : undefined;
+
+  return checkScriptClasses(body, {
+    hasTemplate: !!template,
+    resolveExternal,
+  }).map((issue) => toDiagnostic(doc, text, base, issue, sevError));
 }
 
 function toDiagnostic(

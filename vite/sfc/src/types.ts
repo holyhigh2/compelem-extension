@@ -14,6 +14,15 @@ export interface SfcSections {
   scriptOffset?: number;
   /** Parsed style blocks */
   styles: SfcStyleBlock[];
+  /**
+   * Name of the *first* explicitly named `<style name="…">` constant.
+   *
+   * Kept for backwards compatibility: constants are now resolved per scope
+   * group (`resolveStyleGroups`), and each block carries its own {@link
+   * SfcStyleBlock.name}. Read that instead — this field only records what the
+   * first named block said.
+   */
+  styleName?: string;
   /** Raw content inside <cssvar> */
   cssVars?: string;
 }
@@ -40,6 +49,14 @@ export interface SfcStyleBlock {
    * Used to turn dart-sass's block-relative positions into file positions.
    */
   line?: number;
+  /**
+   * Constant name for this block's scope group (`<style name="…">`).
+   *
+   * Blocks are grouped by scope, one group per scope set, and each group
+   * compiles into a single module-level constant. A `name` applies to its own
+   * group only — two blocks of the same group must agree.
+   */
+  name?: string;
 }
 
 /**

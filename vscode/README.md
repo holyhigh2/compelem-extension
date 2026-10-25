@@ -46,7 +46,10 @@ templates of a component's `render()` function.
   document formatter, you can use the `Compelem: Format `h`...` templates`
   command.
 - The number of indentation spaces can be set via `compelem.format.indentSize`
-  (the default `0` means following the editor's `tabSize`).
+  (the default `0` means following the editor's `tabSize` — the very number the
+  status bar shows as `Spaces: N`). A positive value **overrides** that for
+  `.ce` files, so changing the status bar's `Spaces` no longer affects them;
+  the extension says so once in the status bar when the two disagree.
 - In `.ce` files the `<script>` / `<style>` / `<cssvar>` bodies are formatted
   with VS Code's own TypeScript / CSS formatters and indented **one level
   below their section tag**, matching `<template>`. Non-CSS `<style>` bodies

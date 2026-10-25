@@ -22,12 +22,21 @@ import {
   type CeSection,
   type TemplateRange,
 } from "./htmlParser";
+import { parseSfc, resolveStyleGroups } from "./vendor/parser";
 
 /** Language ids we can forward to. */
 export type EmbeddedLanguage = "typescript" | "typescriptreact" | "css";
 
 /** Which slice of a `.ce` file a virtual document carries. */
-export type VirtualKind = "script" | "template" | "style" | "cssvar";
+export type VirtualKind =
+  | "script"
+  | "template"
+  | "style"
+  | "cssvar"
+  // Body-only documents used for *formatting*: they hold just the section body
+  // at column 0 and are never offset-mapped back (see `formatSectionBody`).
+  | "fmt-script"
+  | "fmt-style";
 
 /**
  * Maps a range of the *source* document onto the same text inside a virtual
@@ -392,14 +401,24 @@ function composeVirtual(
   const { before, after } = splitPieces(pieces, at);
   const beforeLength = before.reduce((n, p) => n + p.text.length, 0);
   const injectVirtStart = script.contentStart + beforeLength;
+  /**
+   * The injection is written with `\n`, but a CRLF source would then hold a lone
+   * `\n` — and the editor's text model normalises that to `\r\n` when the
+   * virtual document is created, adding one character. Every anchor after this
+   * point (and the injected region itself) would be off by one. Matching the
+   * source's ending keeps the anchors exact.
+   */
+  const injected = text.includes("\r\n")
+    ? inject.code.replace(/\r?\n/g, "\r\n")
+    : inject.code;
   const content =
     prefix +
     before.map((p) => p.text).join("") +
-    inject.code +
+    injected +
     after.map((p) => p.text).join("") +
     suffix;
 
-  let virt = injectVirtStart + inject.code.length;
+  let virt = injectVirtStart + injected.length;
   for (const piece of after) {
     anchor(piece, virt);
     virt += piece.text.length;
@@ -428,8 +447,63 @@ export function buildScriptVirtual(
 ): VirtualDoc | undefined {
   const script = findCeSections(text).find((s) => s.name === "script");
   if (!script || script.contentEnd <= script.contentStart) return undefined;
-  const { content, anchors } = composeVirtual(text, script, resolve);
+  const decls = styleConstDeclarations(text, script);
+  const { content, anchors } = composeVirtual(
+    text,
+    script,
+    resolve,
+    decls ? { at: script.contentEnd, code: decls } : undefined
+  );
   return { content, languageId: "typescript", anchors };
+}
+
+/**
+ * `declare const __ceStyle: any;` for the `<style>` constants the body actually
+ * references.
+ *
+ * The documented way to compose a `<style>` sheet with a shared module sheet is
+ * to write only the shared sheets — the plugin contributes the local block from
+ * a second getter on the same scope (see `codegen.ts`, which is why
+ * `static get css() { return [formStyleSheet, inputStyleSheet] }` works and no
+ * `__ceStyle` appears anywhere in the source).
+ *
+ * Referencing the constant is still legal, though, and it is the only way to
+ * place the local block *before* a shared one, or to reach a group renamed with
+ * `<style name="…">`. In that case the author has written a name that no
+ * declaration in the file introduces — the constant is created at transform
+ * time — so the language service answers `Cannot find name` on code the build
+ * accepts. This injection exists for exactly that shape, and only when the name
+ * is actually used: a file that never mentions it gets no synthetic declaration.
+ *
+ * Injected at the *end* of the body (`composeVirtual` clips `at` to
+ * `contentEnd`), so every existing anchor keeps its virtual offset and only the
+ * trailing region grows — no mapping arithmetic to get wrong.
+ *
+ * Deliberately `any`, not `CssTemplate`: `CssTemplate` is not exported by every
+ * compelem version a user may have installed, and a wrong type name here would
+ * trade one red squiggle for a `Module has no exported member` on the injected
+ * line. The constant is an implementation detail; nothing is gained by typing
+ * it more precisely than the author's own getter needs.
+ */
+function styleConstDeclarations(text: string, script: CeSection): string {
+  let names: string[];
+  try {
+    names = resolveStyleGroups(parseSfc(text)).map((g) => g.name);
+  } catch {
+    // A malformed file already fails the shape rules — do not pile a parse
+    // error of our own on top of it.
+    return "";
+  }
+  const body = text.slice(script.contentStart, script.contentEnd);
+  const needed = names.filter(
+    (name) =>
+      // Referenced as an identifier…
+      new RegExp(`(^|[^\\w$])${name}(?![\\w$])`).test(body) &&
+      // …and not declared by the author (`<style name="x">` + their own const).
+      !new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(body)
+  );
+  if (!needed.length) return "";
+  return "\n" + needed.map((name) => `declare const ${name}: any;`).join("\n") + "\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -712,6 +786,12 @@ export function buildVirtual(
       return buildStyleVirtual(text);
     case "cssvar":
       return buildCssvarVirtual(text, resolve);
+    case "fmt-script":
+    case "fmt-style":
+      // Body-only formatting documents are built inline by
+      // `embedded.formatSectionBody` — they depend on one section body, not on
+      // the whole file, so there is nothing to derive from `text` here.
+      return undefined;
     default:
       return buildTemplateVirtual(text, resolve);
   }

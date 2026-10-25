@@ -43,9 +43,123 @@
  * brace count plus keyword recognition.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.NON_COMPELEM_BASES = void 0;
 exports.scanTopLevelClasses = scanTopLevelClasses;
+exports.compelemBindings = compelemBindings;
 exports.checkScriptClasses = checkScriptClasses;
 const isIdentChar = (c) => c !== undefined && /[A-Za-z0-9_$]/.test(c);
+/**
+ * Split a call's top-level arguments, returning each argument's raw text.
+ *
+ * `openAt` points at the `(` in `text`. Nested brackets and string literals
+ * are skipped so `Mix(a(b, c), d)` yields `["a(b, c)", " d"]`.
+ */
+function splitArgs(text, openAt) {
+    if (openAt < 0)
+        return [];
+    // Pair the parentheses so the argument list is isolated from whatever
+    // follows (`implements ICloseable`, `{`, end of file …).
+    let depth = 0;
+    let end = -1;
+    for (let i = openAt; i < text.length; i++) {
+        const c = text[i];
+        if (c === '"' || c === "'" || c === "`") {
+            i++;
+            while (i < text.length && text[i] !== c) {
+                if (text[i] === "\\")
+                    i++;
+                i++;
+            }
+            continue;
+        }
+        if (c === "(")
+            depth++;
+        else if (c === ")") {
+            depth--;
+            if (depth === 0) {
+                end = i;
+                break;
+            }
+        }
+    }
+    if (end < 0)
+        return [];
+    const inner = text.slice(openAt + 1, end);
+    const parts = [];
+    let d = 0;
+    let last = 0;
+    for (let i = 0; i < inner.length; i++) {
+        const c = inner[i];
+        if (c === '"' || c === "'" || c === "`") {
+            i++;
+            while (i < inner.length && inner[i] !== c) {
+                if (inner[i] === "\\")
+                    i++;
+                i++;
+            }
+            continue;
+        }
+        if (c === "(" || c === "[" || c === "{")
+            d++;
+        else if (c === ")" || c === "]" || c === "}")
+            d--;
+        else if (c === "," && d === 0) {
+            parts.push(inner.slice(last, i));
+            last = i + 1;
+        }
+    }
+    parts.push(inner.slice(last));
+    return parts;
+}
+/** Guard against pathological `A(A(A(…)))` nesting. */
+const MAX_ARG_DEPTH = 32;
+/**
+ * The class name a mixin argument ultimately stands for.
+ *
+ * A mixin stack nests calls, so the real base is at the *bottom* of the
+ * argument chain, not at its top:
+ *
+ * ```
+ * extends TableExtensionFillColor(TableExtensionFx(…(Virtualized(AppearanceElem))…))
+ *                                                                  ^^^^^^^^^^^^^^ this
+ * ```
+ *
+ * Each level is followed through its **first** argument, which is the
+ * convention every compelem mixin factory uses (`(spuerClass) => class …`).
+ * `CompElem<HTMLElement>` yields `CompElem` (the generic stops the scan).
+ * Returns `""` when the chain ends in a bare call with no argument — the base
+ * really is unknowable there.
+ */
+function innerBaseName(arg, depth = 0) {
+    if (depth > MAX_ARG_DEPTH)
+        return "";
+    const s = arg.trim();
+    if (!s)
+        return "";
+    const ident = /^([A-Za-z_$][\w$]*)/.exec(s);
+    if (!ident)
+        return "";
+    const name = ident[1];
+    const rest = s.slice(ident[0].length).trimStart();
+    if (!rest.startsWith("("))
+        return name;
+    const args = splitArgs(s, s.indexOf("("));
+    return args.length ? innerBaseName(args[0], depth + 1) : "";
+}
+/**
+ * First argument of every top-level parameter, resolved to its base name.
+ *
+ * `extends Virtualized(AppearanceElem)` → `["AppearanceElem"]`;
+ * `extends A(B(C(D)))` → `["D"]`; `extends Mix()` → `[]`.
+ */
+function parseBaseArgs(callAt) {
+    const openAt = callAt.indexOf("(");
+    if (openAt < 0)
+        return [];
+    return splitArgs(callAt, openAt)
+        .map((a) => innerBaseName(a))
+        .filter(Boolean);
+}
 /** Keywords after which a `/` starts a regex literal, not a division. */
 const REGEX_PRECEDING_WORDS = new Set([
     "return", "typeof", "instanceof", "in", "of", "new", "delete", "void",
@@ -219,19 +333,26 @@ function scanTopLevelClasses(script) {
             !isIdentChar(script[i + 5])) {
             // Only a *named* declaration counts; `x = class {}` / `new class {}` are
             // expressions and have no name to match.
-            const after = script.slice(i + 5, i + 400);
+            const after = script.slice(i + 5);
             const nameMatch = /^\s+([A-Za-z_$][\w$]*)/.exec(after);
-            if (nameMatch) {
+            // `class extends Base {}` — an anonymous class expression. Without this
+            // guard the `extends` keyword itself was taken as the class name, so a
+            // phantom class called `extends` appeared and tripped
+            // E-CE-CLASS-COUNT on the very common
+            // `export const Mix = (Base) => class extends Base {}` mixin shorthand.
+            if (nameMatch && nameMatch[1] !== "extends") {
                 const rest = after.slice(nameMatch[0].length);
                 const baseMatch = /^\s*extends\s+([A-Za-z_$][\w$.[\]]*)/.exec(rest);
                 // `extends withGreet(CompElem)` — a call, not a plain identifier.
-                const baseCall = !!baseMatch && /^\s*\(/.test(rest.slice(baseMatch[0].length));
+                const callAt = baseMatch ? rest.slice(baseMatch[0].length) : "";
+                const baseCall = !!baseMatch && /^\s*\(/.test(callAt);
                 out.push({
                     name: nameMatch[1],
                     offset: i,
                     exported: isExportedBefore(script, i, masked),
                     base: baseMatch ? baseMatch[1].split(".").pop() : null,
                     baseCall,
+                    baseArgs: baseCall ? parseBaseArgs(callAt) : [],
                 });
                 i += 5 + nameMatch[0].length;
                 continue;
@@ -290,31 +411,54 @@ function compelemBindings(script) {
     return names;
 }
 /**
- * Does `name` reach `CompElem`?
+ * Classes that are definitely *not* `CompElem` subclasses.
  *
- * `unknown` means "not `CompElem`, not a compelem binding, not a class declared
- * in this file" — most often `extends HTMLElement`, which compiles happily and
- * then has no reactivity at all.
+ * Needed because "not found" and "found to be wrong" are different verdicts:
+ * `extends HTMLElement` compiles cleanly and produces a completely inert
+ * component, which is the exact failure this module exists to prevent. Only
+ * when the whole chain bottoms out in one of these can we say `fail`.
  */
-function baseStatus(cls, byName, compelem) {
-    // `extends withGreet(CompElem)` — the real base only exists at runtime.
-    if (cls.baseCall)
+exports.NON_COMPELEM_BASES = new Set([
+    "HTMLElement", "Element", "Node", "EventTarget", "DocumentFragment",
+    "ShadowRoot", "SVGElement", "Window", "Document", "Object", "Function",
+    "Array", "Map", "Set", "WeakMap", "WeakSet", "Error", "Promise",
+]);
+/**
+ * Walk a base expression towards `CompElem`.
+ *
+ * Local classes are followed through the file; mixin calls are followed
+ * through their **first argument** (`extends Virtualized(AppearanceElem)` →
+ * `AppearanceElem`) instead of being waved through — waving them through is
+ * what made `extends Mix(HTMLElement)` compile into an inert component.
+ * Anything else goes to `resolveExternal`.
+ */
+function resolveBase(name, byName, compelem, resolveExternal, seen) {
+    if (!name)
+        return "unknown";
+    // A cycle means the chain revisits a class we are already walking; it can
+    // never bottom out at CompElem, but reporting `fail` risks a false alarm on
+    // pathological generated code — `unknown` keeps it a warning.
+    if (seen.has(name))
+        return "unknown";
+    if (name === "CompElem" || compelem.has(name))
         return "ok";
-    const seen = new Set();
-    let cur = cls.base;
-    while (cur && !seen.has(cur)) {
-        if (cur === "CompElem" || compelem.has(cur))
-            return "ok";
-        seen.add(cur);
-        const local = byName.get(cur);
-        if (!local)
-            return "unknown";
-        if (local.baseCall)
-            return "ok";
-        cur = local.base;
+    if (exports.NON_COMPELEM_BASES.has(name))
+        return "fail";
+    const local = byName.get(name);
+    if (local) {
+        seen.add(name);
+        if (local.baseCall) {
+            const arg = local.baseArgs?.[0];
+            return arg
+                ? resolveBase(arg, byName, compelem, resolveExternal, seen)
+                : "unknown";
+        }
+        // `class X {}` — declared here, no base at all.
+        if (!local.base)
+            return "fail";
+        return resolveBase(local.base, byName, compelem, resolveExternal, seen);
     }
-    // Cyclic local bases do not reach CompElem either.
-    return "unknown";
+    return resolveExternal(name);
 }
 /**
  * Validate the `<script>` section of a `.ce`.
@@ -325,12 +469,14 @@ function baseStatus(cls, byName, compelem) {
 function checkScriptClasses(script, opts) {
     if (!opts.hasTemplate)
         return [];
+    const resolveExternal = opts.resolveExternal ?? (() => "unknown");
     const classes = scanTopLevelClasses(script);
     const issues = [];
     if (classes.length !== 1) {
         const names = classes.map((c) => `'${c.name}'`).join(", ");
         issues.push({
             code: "E-CE-CLASS-COUNT",
+            severity: "error",
             offset: classes.length ? classes[1].offset : 0,
             message: classes.length === 0
                 ? `含 <template> 的 .ce 必须在 <script> 里声明恰好一个组件类（class X extends CompElem），当前一个也没有。`
@@ -344,24 +490,47 @@ function checkScriptClasses(script, opts) {
     if (!cls.exported) {
         issues.push({
             code: "E-CE-CLASS-EXPORT",
+            severity: "error",
             offset: cls.offset,
             message: `组件类 '${cls.name}' 必须导出（export class ${cls.name} …）—— .ce 作为模块被 import 时，组件类需要是它的导出成员。`,
         });
     }
-    if (cls.base === null) {
+    const byName = new Map(classes.map((c) => [c.name, c]));
+    const compelem = compelemBindings(script);
+    if (!cls.base && !cls.baseCall) {
         issues.push({
             code: "E-CE-CLASS-BASE",
+            severity: "error",
             offset: cls.offset,
             message: `组件类 '${cls.name}' 必须继承 CompElem（export class ${cls.name} extends CompElem { … }）。`,
         });
+        return issues;
     }
-    else if (baseStatus(cls, new Map(classes.map((c) => [c.name, c])), compelemBindings(script)) === "unknown") {
+    const seen = new Set([cls.name]);
+    const status = cls.baseCall
+        ? (cls.baseArgs?.length
+            ? resolveBase(cls.baseArgs[0], byName, compelem, resolveExternal, seen)
+            : "unknown")
+        : resolveBase(cls.base, byName, compelem, resolveExternal, seen);
+    // For a mixin stack the *written* expression is not what decided the
+    // verdict (the innermost argument was), so name the factory and stop.
+    const shown = cls.baseCall ? `${cls.base}(…)` : cls.base;
+    if (status === "fail") {
         issues.push({
             code: "E-CE-CLASS-BASE",
+            severity: "error",
             offset: cls.offset,
-            message: `无法确认 '${cls.name}' 的基类 '${cls.base}' 最终继承 CompElem。` +
-                `请直接 extends CompElem，或在本文件内定义一个 extends CompElem 的基类再 extends 它 —— ` +
+            message: `'${cls.name}' 的基类 ${shown} 最终不是 CompElem（继承链到底了却没到 CompElem）。` +
                 `继承自 HTMLElement 的类能编译通过，但 compelem 的响应式层不会生效（静默失效）。`,
+        });
+    }
+    else if (status === "unknown") {
+        issues.push({
+            code: "W-CE-CLASS-BASE-UNRESOLVED",
+            severity: "warning",
+            offset: cls.offset,
+            message: `无法静态确认 '${cls.name}' 的基类 ${shown} 是否最终继承 CompElem（跨文件/别名/运行时构造）。不阻断构建。` +
+                `若该组件运行时没有任何响应式行为，先查这里；确属 CompElem 子类可忽略本提示。`,
         });
     }
     return issues;
