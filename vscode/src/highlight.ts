@@ -2,11 +2,9 @@ import * as vscode from "vscode";
 import { getConfig } from "./config";
 import {
   findHtmlCommentRanges,
-  findTemplateRanges,
+  findMarkupRanges,
+  findTagMatchRanges,
   isInsideHtmlComment,
-  matchTagPairs,
-  pairContainingTag,
-  tokenizeTags,
   TemplateRange,
 } from "./htmlParser";
 import { docRangeAt, escapeRegExp } from "./utils";
@@ -36,11 +34,16 @@ function hexToRgba(hex: string, alpha: number): string {
 export function refreshHighlightStyles(): void {
   disposeDecorationTypes();
   const cfg = getConfig();
-  // paired-tag highlight covers the whole open/close tag incl. attributes
+  // Paired-tag highlight covers the whole open/close tag incl. attributes.
+  //
+  // Deliberately does NOT set `color`: the default `tagMatch` colour is a light
+  // tan (#e5c07b) picked for dark themes, and overriding the foreground with it
+  // made matched tags almost unreadable on a light theme (the very symptom
+  // "tag match highlighting does nothing"). A border plus a 12% wash carries
+  // the signal and keeps the syntax colour intact.
   tagMatchDeco = vscode.window.createTextEditorDecorationType({
     border: `1px solid ${cfg.colors.tagMatch}`,
     backgroundColor: hexToRgba(cfg.colors.tagMatch, 0.12),
-    color: cfg.colors.tagMatch,
   });
   directiveDeco = makeDeco(cfg.colors.directiveFunction);
   // HTML comments are re-colored (forced to the comment color) because the
@@ -105,7 +108,7 @@ export function applyHighlight(editor: vscode.TextEditor): void {
   const directiveRanges: vscode.Range[] = [];
   const commentRanges: vscode.Range[] = [];
 
-  for (const range of findTemplateRanges(text)) {
+  for (const range of findMarkupRanges(text)) {
     directiveRanges.push(
       ...collectDirectiveRanges(doc, range, cfg.directives.functions)
     );
@@ -135,28 +138,12 @@ export function applyTagMatch(editor: vscode.TextEditor): void {
 
   let ranges: vscode.Range[] = [];
 
-  // Pick the innermost (smallest) template range containing the cursor so that
-  // tags inside nested `h\`\`` (e.g. inside forEach/ifTrue/ifElse/when) are
-  // matched correctly instead of always resolving to the outer template.
-  let best: { start: number; end: number } | undefined;
-  for (const tr of findTemplateRanges(text)) {
-    if (offset < tr.start || offset > tr.end + 1) continue;
-    const span = tr.end - tr.start;
-    if (!best || span < best.end - best.start) best = tr;
-  }
-
-  if (best) {
-    const tags = tokenizeTags(text, best);
-    const pairs = matchTagPairs(tags);
-    const pair = pairContainingTag(pairs, offset);
-    if (pair) {
-      // Highlight only the tag *name* characters (e.g. `<div ...>` -> "div"),
-      // applied to both the opening and the closing tag.
-      ranges = [
-        docRangeAt(doc, pair.open.nameStart, pair.open.nameEnd - pair.open.nameStart),
-        docRangeAt(doc, pair.close.nameStart, pair.close.nameEnd - pair.close.nameStart),
-      ];
-    }
+  // `findTagMatchRanges` resolves the innermost markup range containing the
+  // cursor, which is what makes a tag inside a directive branch
+  // (`${ifElse(…, () => h`<div>…</div>`)}`) match its own close tag instead of
+  // resolving to whatever the outer `<template>` body happens to contain.
+  for (const r of findTagMatchRanges(text, offset)) {
+    ranges.push(docRangeAt(doc, r.start, r.end - r.start));
   }
 
   if (tagMatchDeco) editor.setDecorations(tagMatchDeco, ranges);

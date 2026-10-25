@@ -2,10 +2,11 @@ import * as vscode from "vscode";
 import { getConfig } from "./config";
 import {
   findAllTemplateRanges,
+  findCeSections,
   findInnermostTemplateRange,
-  findTemplateRanges,
   tokenizeTags,
 } from "./htmlParser";
+import { forwardDefinition } from "./embedded";
 import { componentIndex } from "./componentIndex";
 import { escapeRegExp } from "./utils";
 
@@ -182,17 +183,25 @@ function extractCssClassNames(
 }
 
 /**
- * Find all `css` / `styleSheet` / `insertStyleSheet` template literals in the
- * document and extract their CSS class names.
+ * Find every CSS class name defined *inside this document* — first in
+ * `css` / `styleSheet` / `insertStyleSheet` template literals (`h\`\`` flavour),
+ * then in the `<style>` section(s) of a `.ce` SFC.
  */
 function findLocalCssClasses(
   doc: vscode.TextDocument
 ): Map<string, vscode.Location[]> {
   const text = doc.getText();
   const map = new Map<string, vscode.Location[]>();
-  const allRanges = findAllTemplateRanges(text);
+  // Locations point at the class *name* (one past the `.`).
+  const add = (name: string, offset: number): void => {
+    const loc = new vscode.Location(doc.uri, doc.positionAt(offset + 1));
+    const arr = map.get(name) || [];
+    arr.push(loc);
+    map.set(name, arr);
+  };
 
-  for (const range of allRanges) {
+  // --- 1. h`` flavour: tagged CSS template literals ------------------------
+  for (const range of findAllTemplateRanges(text)) {
     // Check if the backtick is preceded by a CSS template tag identifier.
     // Look backwards from range.start - 1 (the backtick position is at
     // range.start - 1 in the document).
@@ -205,14 +214,24 @@ function findLocalCssClasses(
     if (!CSS_TEMPLATE_TAGS.has(ident)) continue;
 
     const cssText = text.slice(range.start, range.end);
-    const classes = extractCssClassNames(cssText, range.start);
-    for (const cls of classes) {
-      const loc = new vscode.Location(doc.uri, doc.positionAt(cls.offset + 1));
-      const arr = map.get(cls.name) || [];
-      arr.push(loc);
-      map.set(cls.name, arr);
+    for (const cls of extractCssClassNames(cssText, range.start)) {
+      add(cls.name, cls.offset);
     }
   }
+
+  // --- 2. `.ce` flavour: the SFC's own `<style>` section(s) ----------------
+  // Those are plain CSS text, not backtick templates, so pass 1 never sees
+  // them. Without this pass Ctrl+click on `class="counter"` inside the SFC's
+  // own `<template>` went nowhere, even though the `.counter` rule sits in the
+  // very same file.
+  for (const sec of findCeSections(text)) {
+    if (sec.name !== "style") continue;
+    const cssText = text.slice(sec.contentStart, sec.contentEnd);
+    for (const cls of extractCssClassNames(cssText, sec.contentStart)) {
+      add(cls.name, cls.offset);
+    }
+  }
+
   return map;
 }
 
@@ -224,12 +243,16 @@ function findLocalCssClasses(
  * Search workspace style files for a `.className` selector using exact
  * whole-word matching (e.g. `.ce-form-select` matches only that exact
  * selector, not `.select` alone).
+ *
+ * `.ce` files are included: an SFC carries its styles in its own `<style>`
+ * section, so a class used in *another* component's template is normally
+ * defined in a `.ce` file and nowhere else.
  */
 async function findCssClassInFiles(
   className: string
 ): Promise<vscode.Location[] | undefined> {
   const uris = await vscode.workspace.findFiles(
-    "**/*.{scss,css,less}",
+    "**/*.{scss,css,less,ce}",
     "**/node_modules/**",
     2000
   );
@@ -431,6 +454,12 @@ function classesKeyInDirective(
  *   3. CSS class in class="..."         → the .class selector in css files
  *   4. CSS class in classes({...}) keys → the .class selector in css files
  *
+ * A `.ce` file is asked *first* (see `forwardDefinition`): its `<script>`
+ * section and its template expressions are real TypeScript, so the language
+ * service answers for imported symbols, inherited members and class fields.
+ * Markup is not forwarded, which is why the CSS-class lookup still runs for a
+ * `class="..."` in an SFC `<template>`.
+ *
  * No fallback to workspace symbol search — only the above navigations are
  * supported.
  */
@@ -444,6 +473,12 @@ export function getDefinitionProvider(): vscode.DefinitionProvider {
       if (!cfg.navigation.enabled) return undefined;
       const text = doc.getText();
       const offset = doc.offsetAt(position);
+
+      // `.ce` — the embedded-language bridge. Returns undefined for markup,
+      // for other languages and when the setting is off, so the local logic
+      // below stays the single answer for `h\`\`` templates in .ts/.tsx.
+      const forwarded = await forwardDefinition(doc, position);
+      if (forwarded && forwarded.length) return forwarded;
 
       // Find the innermost (smallest) template range containing the cursor.
       // This is critical for nested h`` templates inside forEach/ifTrue/etc.

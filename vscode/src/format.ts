@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import { getConfig } from "./config";
 import {
+  findCeSections,
+  findCeTemplateSection,
   findInterpolations,
   findTemplateRanges,
   tokenizeTags,
@@ -8,6 +10,7 @@ import {
   TemplateRange,
   VOID_TAGS,
 } from "./htmlParser";
+import { forwardRangeFormat } from "./embedded";
 
 /** A tag is broken across several lines once its single-line form exceeds this. */
 const MAX_LINE = 110;
@@ -67,8 +70,8 @@ function lineLead(text: string, offset: number): string {
  * are reached through recursion, so formatting each top-level template once
  * keeps every offset valid.
  */
-function topLevelTemplateRanges(text: string): TemplateRange[] {
-  const all = findTemplateRanges(text);
+function topLevelTemplateRanges(text: string, isCe: boolean): TemplateRange[] {
+  const all = findTemplateRanges(text, isCe);
   return all.filter(
     (r) => !all.some((o) => o.start < r.start && r.end <= o.end)
   );
@@ -88,7 +91,7 @@ function nodeEnd(n: Node): number {
 
 function buildNodes(text: string, range: TemplateRange): Node[] {
   const tags = tokenizeTags(text, range);
-  // `${...}` that live *inside* a tag (directive injections, attribute
+  // Interpolations that live *inside* a tag (directive injections, attribute
   // values) belong to that tag and must not be treated as separate nodes.
   const exprs = findInterpolations(text, range).filter(
     (e) => !tags.some((t) => e.start >= t.start && e.end <= t.tagEnd)
@@ -198,9 +201,12 @@ function renderOpenTag(
 }
 
 /**
- * Render a `${ ... }` interpolation. The expression text is preserved as
- * written (it is TypeScript, not HTML) — only its indentation is normalised
+ * Render an interpolation / expression node. The expression text is preserved
+ * as written (it is TypeScript, not HTML) — only its indentation is normalised
  * and any nested `h\`\`` template inside it is formatted recursively.
+ *
+ * 表达式内部嵌套的 `` h`…` `` 恒为 HTML 语法（见下面的注释），与它被哪个
+ * `<template>` 包着无关 —— `.ce` 只有一种模板语法。
  */
 function renderExpr(
   text: string,
@@ -209,7 +215,10 @@ function renderExpr(
   indentUnit: string
 ): string {
   let raw = dedent(text.slice(start, end));
-  const nested = topLevelTemplateRanges(raw).sort((a, b) => b.start - a.start);
+  // A nested `h\`\`` is always the HTML flavour, whatever the outer body is.
+  const nested = topLevelTemplateRanges(raw, false).sort(
+    (a, b) => b.start - a.start
+  );
   for (const r of nested) {
     if (raw[r.end] !== "`") continue; // unterminated — leave alone
     const depth = indentDepth(lineLead(raw, r.start), indentUnit);
@@ -335,8 +344,9 @@ function tryInline(
 
 /**
  * The formatted replacement for the *content* of a template (everything
- * between the two backticks), indented relative to `baseDepth` — the depth of
- * the line the opening `` h` `` sits on.
+ * between the two backticks, or between `<template>` and `</template>`),
+ * indented relative to `baseDepth` — the depth of the line the opening
+ * `` h` `` sits on.
  */
 function formatTemplateContent(
   text: string,
@@ -385,13 +395,13 @@ function currentIndentUnit(): string {
  * templates is left untouched, so this can safely coexist with the built-in
  * TypeScript formatter.
  */
-export function computeTemplateEdits(
+function computeTagTemplateEdits(
   doc: vscode.TextDocument,
-  indentUnit = currentIndentUnit()
+  text: string,
+  indentUnit: string
 ): vscode.TextEdit[] {
-  const text = doc.getText();
   const edits: vscode.TextEdit[] = [];
-  for (const r of topLevelTemplateRanges(text)) {
+  for (const r of topLevelTemplateRanges(text, false)) {
     if (text[r.end] !== "`") continue; // unterminated template
     const baseDepth = indentDepth(lineLead(text, r.start), indentUnit);
     let content: string;
@@ -411,12 +421,237 @@ export function computeTemplateEdits(
   return edits;
 }
 
-/** Document formatting provider for `.ts` files — formats h`` HTML only. */
-export function getFormatProvider(): vscode.DocumentFormattingEditProvider {
+/**
+ * The `<template>` body of a `.ce` file.
+ *
+ * This used to be a silent no-op. `computeTemplateEdits` guarded every range
+ * with `` if (text[r.end] !== "`") continue `` — meant to skip *unterminated*
+ * `h\`\`` templates — but a `.ce` template range is followed by `</template>`,
+ * so the guard rejected **every** range and formatting did nothing at all.
+ *
+ * A `.ce` template is always HTML with `${…}` interpolations — the same
+ * grammar the `h`\`\` literals use, so one tokenizer serves both.
+ */
+function computeCeTemplateEdits(
+  doc: vscode.TextDocument,
+  text: string,
+  indentUnit: string
+): vscode.TextEdit[] {
+  const section = findCeTemplateSection(text);
+  if (!section || section.contentEnd <= section.contentStart) return [];
+  const baseDepth = indentDepth(
+    lineLead(text, section.contentStart),
+    indentUnit
+  );
+  let content: string;
+  try {
+    content = formatTemplateContent(
+      text,
+      { start: section.contentStart, end: section.contentEnd },
+      baseDepth,
+      indentUnit
+    );
+  } catch {
+    return [];
+  }
+  if (content === text.slice(section.contentStart, section.contentEnd)) {
+    return [];
+  }
+  return [
+    vscode.TextEdit.replace(
+      new vscode.Range(
+        doc.positionAt(section.contentStart),
+        doc.positionAt(section.contentEnd)
+      ),
+      content
+    ),
+  ];
+}
+
+/**
+ * One `TextEdit` per formatted piece: the `h\`\`` templates of a `.ts(x)`
+ * file, or the `<template>` body of a `.ce` file. The `<script>` / `<style>`
+ * bodies are handled separately by `computeEmbeddedSectionEdits`.
+ */
+export function computeTemplateEdits(
+  doc: vscode.TextDocument,
+  indentUnit = currentIndentUnit()
+): vscode.TextEdit[] {
+  const text = doc.getText();
+  return doc.languageId === "compelem-ce"
+    ? computeCeTemplateEdits(doc, text, indentUnit)
+    : computeTagTemplateEdits(doc, text, indentUnit);
+}
+
+/**
+ * Sections whose body is a foreign language and is formatted by VS Code's own
+ * formatter (through the forwarding bridge in `embedded.ts`).
+ */
+const EMBEDDED_SECTION_NAMES = new Set(["script", "style", "cssvar"]);
+
+/**
+ * Re-indent an already formatted block so that its first level sits at `pad`.
+ *
+ * The embedded formatters always answer with **column-0 based** code: the
+ * virtual document carries the section body verbatim, and a `.ce` body is
+ * written flush with its section tag, so TypeScript / CSS see column 0 and
+ * answer in column 0. Without this pass `<script>` and `<style>` would stay
+ * flush while `<template>` gets a level — exactly the inconsistency reported.
+ *
+ * `dedent` runs first, which makes the pass **idempotent**: formatting an
+ * already padded body strips the pad and puts the same one back.
+ */
+export function reindentBlock(text: string, pad: string): string {
+  if (!pad) return text;
+  const lines = text.split("\n");
+  let min = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const lead = /^[ \t]*/.exec(line)![0].length;
+    if (lead < min) min = lead;
+  }
+  if (!Number.isFinite(min)) return text;
+  return lines
+    .map((line) => (line.trim() ? pad + line.slice(min) : ""))
+    .join("\n");
+}
+
+/**
+ * Overlay `edits` (already in source coordinates) onto `base`, a slice of the
+ * document that starts at `baseStart`. Edits that fall outside the slice are
+ * dropped rather than shifted — a formatter answer for a different range means
+ * we cannot trust the offsets.
+ */
+function applyEdits(
+  doc: vscode.TextDocument,
+  base: string,
+  baseStart: number,
+  edits: readonly vscode.TextEdit[]
+): string {
+  const spans = edits
+    .map((e) => ({
+      start: doc.offsetAt(e.range.start) - baseStart,
+      end: doc.offsetAt(e.range.end) - baseStart,
+      text: e.newText,
+    }))
+    .filter((s) => s.start >= 0 && s.end <= base.length && s.start <= s.end)
+    .sort((a, b) => a.start - b.start);
+
+  let out = "";
+  let cursor = 0;
+  for (const s of spans) {
+    if (s.start < cursor) continue; // overlapping edit — keep the first
+    out += base.slice(cursor, s.start) + s.text;
+    cursor = s.end;
+  }
+  return out + base.slice(cursor);
+}
+
+/** `lang` of a `<style>` opening tag, lowercased (`css` when absent). */
+function styleLang(openTag: string): string {
+  const m = /\blang\s*=\s*["']?([\w-]+)/i.exec(openTag);
+  return (m?.[1] ?? "css").toLowerCase();
+}
+
+/**
+ * Format the `<script>` / `<style>` / `<cssvar>` bodies of a `.ce` file.
+ *
+ * Two things this fixes over the previous `forwardRangeFormat(doc, wholeDoc)`:
+ *
+ *  - **The section is chosen per section, not from one offset.** Document
+ *    formatting hands us a range starting at offset 0, which belongs to no
+ *    section at all, so `forwardRangeFormat` answered `undefined` for the
+ *    whole file and `<script>` / `<style>` were never formatted — the
+ *    `compelem.format.embeddedSections` setting was dead.
+ *  - **The body gets the same one-level indent `<template>` gets.** Applied to
+ *    the *result*, including when the formatter reports "already tidy" (an
+ *    empty edit list), which is the common case for a body that is already
+ *    column-0 clean.
+ */
+export async function computeEmbeddedSectionEdits(
+  doc: vscode.TextDocument,
+  indentUnit: string
+): Promise<vscode.TextEdit[]> {
+  const cfg = getConfig().format;
+  if (!cfg.embeddedSections) return [];
+
+  const text = doc.getText();
+  const out: vscode.TextEdit[] = [];
+
+  for (const section of findCeSections(text)) {
+    if (!EMBEDDED_SECTION_NAMES.has(section.name)) continue;
+    if (section.contentEnd <= section.contentStart) continue;
+    // A non-CSS <style lang="scss"> body is not CSS: the CSS formatter would
+    // either refuse it or (worse) rewrite its nesting. Only the indent pass is
+    // safe there.
+    const foreignOk =
+      section.name !== "style" || styleLang(section.openTag) === "css";
+
+    const base = text.slice(section.contentStart, section.contentEnd);
+    const range = new vscode.Range(
+      doc.positionAt(section.contentStart),
+      doc.positionAt(section.contentEnd)
+    );
+
+    let formatted = base;
+    if (foreignOk) {
+      const edits = await forwardRangeFormat(doc, range);
+      if (edits && edits.length) {
+        formatted = applyEdits(doc, base, section.contentStart, edits);
+      }
+    }
+
+    const pad =
+      cfg.embeddedIndent === "flush"
+        ? ""
+        : indentUnit.repeat(indentDepth(lineLead(text, section.contentStart), indentUnit) + 1);
+    const finalText = reindentBlock(formatted, pad);
+    if (finalText !== base) {
+      out.push(vscode.TextEdit.replace(range, finalText));
+    }
+  }
+  return out;
+}
+
+/**
+ * Format whatever this extension owns.
+ *
+ *  - `.ts` / `.tsx` / `.js` / `.jsx` → the `h\`\`` templates only, so this
+ *    coexists with the built-in TypeScript formatter (and still works when
+ *    that one is absent);
+ *  - `.ce` → the `<template>` body here, plus the `<script>` / `<style>` /
+ *    `<cssvar>` bodies borrowed from the real TypeScript / CSS formatters
+ *    through the forwarding bridge in `embedded.ts`.
+ *
+ * *Nothing* is returned for a `.ce` file whose sections are all already
+ * tidy — that keeps the provider out of the way of any other formatter.
+ */
+export function getFormatProvider(): vscode.DocumentFormattingEditProvider &
+  vscode.DocumentRangeFormattingEditProvider {
+  const format = async (
+    doc: vscode.TextDocument,
+    range?: vscode.Range
+  ): Promise<vscode.TextEdit[]> => {
+    if (!getConfig().format.enabled) return [];
+    const indentUnit = currentIndentUnit();
+    const edits = computeTemplateEdits(doc, indentUnit);
+    if (doc.languageId !== "compelem-ce") return edits;
+
+    if (range) {
+      // A selection is a *partial* request: forward it as-is (no indent pass —
+      // the selection may start mid-line) so Ctrl+K Ctrl+F inside <script>
+      // behaves like the real TypeScript formatter.
+      const forwarded = await forwardRangeFormat(doc, range);
+      if (forwarded) edits.push(...forwarded);
+      return edits;
+    }
+
+    edits.push(...(await computeEmbeddedSectionEdits(doc, indentUnit)));
+    return edits;
+  };
+
   return {
-    provideDocumentFormattingEdits(doc: vscode.TextDocument): vscode.TextEdit[] {
-      if (!getConfig().format.enabled) return [];
-      return computeTemplateEdits(doc);
-    },
+    provideDocumentFormattingEdits: (doc) => format(doc),
+    provideDocumentRangeFormattingEdits: (doc, range) => format(doc, range),
   };
 }

@@ -11,8 +11,21 @@
 - ```css`...` ```模板函数中的css字符会进行高亮显示
 - 所有 compelem 指令函数（`show / ifTrue / ifElse / forEach / when /
   slot / html / classes / styles / model / bind ...`）可配置独立颜色
-- 光标位于标签上时，会高亮显示匹配的开启 / 闭合标签名
-- 成对标签可以折叠
+- 光标位于标签上时，会高亮显示匹配的开启 / 闭合标签名 —— 包括 `${ifElse(...)}` /
+  `${forEach(...)}` / `${when(...)}` 分支里的标签（在该分支内部配对，而不是退回外层 `<template>`）。
+- `.ce` 文件的 `<script>` 段按 `source.ts` 词法解析，与等价的 `.ts` 文件**逐 token 一致** ——
+  装饰器（`@state` / `@tag` …）着色与 `.ts` 相同，`Ctrl+/` 插入的是 `//` 行注释而不是 HTML 注释。
+- `.ce` 文件中，指令分支渲染的视图模板（`${ifElse(...)}` / `${forEach(...)}` / `${when(...)}`
+  里的 `` () => h`...` ``）与 `<template>` 内的标记**同样按 HTML 高亮**，任意嵌套层级都成立；
+  包在外面的 `${...}` 仍是 TypeScript。
+- 代码折叠：
+  - `` h`...` `` 模板（`.ts` / `.tsx`）与 `.ce` 的 `<template>` 正文中的成对 HTML 标签可折叠；
+  - `.ce` 文件中，包在 `${...}` 指令里的 `` h`...` `` 模板同样可折叠 —— 不只是直接写在
+    `<template>` 里的标签；
+  - 仅 `.ce` 文件：顶层 section 标签（`<template>` / `<script>` / `<style>` /
+    `<cssvar>`）可折叠，`<script>` 与 `<style>` 内所有跨行 `{ ... }` 块也可折叠。
+    字符串、注释、模板字面量 `${...}` 与正则字面量内的花括号会被忽略。
+  - 由 `compelem.folding.enabled` 控制（默认开启）。
 
 ### 2. 格式化
 - 支持右键格式化``` h`...` ``` 函数中的HTML字符模板
@@ -20,6 +33,12 @@
 - 当你希望保留内置 TypeScript 格式化器作为默认文档格式化器时，可使用
   `Compelem: Format h`\` templates` 命令。
 - 可通过 `compelem.format.indentSize` 设置缩进空格数（默认 `0` 表示跟随编辑器的 `tabSize`）
+- `.ce` 文件中，`<script>` / `<style>` / `<cssvar>` 的内容会交给 VS Code 自带的
+  TypeScript / CSS 格式化器处理，并**在节标签下缩进一级**，与 `<template>` 保持一致。
+  非 CSS 的 `<style>`（如 `lang="scss"`）只做缩进，不会交给 CSS 格式化器改写其嵌套结构。
+- 把 `compelem.format.embeddedIndent` 设为 `flush` 可让这些内容保持顶格（Vue 的惯例）。
+  当 `<script>` 里有多行模板字符串（前导空白属于字符串内容）时建议用 `flush`。
+  `compelem.format.embeddedSections: false` 可整体关闭该处理。
 
 ### 3. IntelliSense 与补全
 - 在 ``` h`...` ```函数内输入 `<l-`（或 PascalCase 前缀）会列出工作区中已注册的
@@ -46,6 +65,21 @@
   文本指令（`forEach / when / ifTrue / ifElse / slot`）
 - 输入 `@`（模板外）会提示**装饰器**：`@computed / @watch / @query / @tag /
   @prop / @csscope`，选择后自动补全
+- **`.ce` 文件**：在 `<script>`、`<template>` 表达式、以及 `<cssvar>` 的**值**里
+  触发补全时，由真正的 TypeScript 语言服务作答（请求转发），因此类型、方法、
+  继承成员都能给出；基于正则的 `this.` 列表只作为桥接覆盖不到时的兜底。
+- **`.ce` 的 section 标签**（`<style ...>`）：属性名与属性值都有提示。
+  `lang` 只给 `css / scss / sass`（构建期由 dart-sass 编译，其他值会被直接报错），
+  `scope` 给 `inner / host / global`，且可空格分隔多值（`scope="host inner"`，
+  输入时只替换光标所在的词并跳过已写的词）。`<template>` / `<script>` /
+  `<cssvar>` 不接受任何属性，因此不提示。section 标签必须顶格（与构建的
+  `^<(template|script|style|cssvar)` 规则一致），缩进的 `<style>` 视为模板内的普通
+  元素，不给 section 属性。
+  值的提示有两条入口：① 选中 `lang` / `scope` 时插入的是 **choice 片段**，
+  光标处立刻弹出可选值列表，直接上下选；② 引号内手动输入时按 `Ctrl+Space`。
+  （属性值位于**字符串内**，而 VS Code 的默认设置
+  `editor.quickSuggestions.strings` 是 `"off"`，字符串里打字不会自动请求补全；
+  本扩展把 `"` / `'` 注册为 trigger character，所以输入开引号的瞬间也会弹。）
 
 ### 4. 代码片段
 - `render` → 生成 `render()` 并返回包含根 `<div>` 的 ```h`...` ```函数模板。
@@ -66,12 +100,38 @@
   继承链合并祖先声明；整条链都没有 `@emits` 时不校验）
 - `@event="${this.onXxx}"` 的值必须是函数引用（方法 / 箭头函数字段 /
   `function` 字段），成员缺失或非函数都会被标记
+- **`<script>` 段的形状规则**（有 `<template>` 的 `.ce` 必须恰好一个组件类）：
+  `E-CE-CLASS-COUNT`（0 个或多于 1 个）、`E-CE-CLASS-EXPORT`（没导出）、
+  `E-CE-CLASS-BASE`（没继承或基类追不到 `CompElem`，如 `extends HTMLElement`）。
+  以来源 `compelem-sfc` 显示，红线落在 `class Name` 上。**用的就是构建期那份实现**
+  （`vite/sfc/src/script-rules.ts` 编进 `out/vendor/`），所以编辑器与 `vite build`
+  不可能给出不同结论。注意判定按构建的 section 规则：**顶格**才算 section，
+  缩进或单行的 `<script>` 在构建里压根不存在，因此这里会报"一个类也没有"。
+  没有 `<template>` 的 `.ce` 是普通模块，不检查。
+- **`<script>` 段的 TypeScript 类型错误**：这一段会交给一份私有的 TS 语言服务
+  检查，TS 语义错误（如 `TS2322` 类型不匹配、`TS2300` 重复标识符）以来源 `ts`
+  显示。典型例子是在一个 `<script>` 里写了两遍同名的 `class X` —— 两处声明各报
+  一条 `TS2300 Duplicate identifier`。注意这只是编辑器提示；构建期由 esbuild 在
+  TS→JS 降级阶段报 `The symbol "X" has already been declared`（带 `.ce` 行号）。
 
-### 6. 导航
+### 6. 导航与悬浮提示
 - 按住 Ctrl 并点击组件标签（`l-xx` / PascalCase）可跳转到其 `@tag` 类定义。
 - 按住 Ctrl 并点击 `this.xxx` 引用可跳转到该成员声明
-- 按住 Ctrl 并点击 CSS 类可在样式文件中找到其 `.class` 选择器。
-- 对于跨文件查找，会回退到 VS Code 的工作区符号搜索。
+- 按住 Ctrl 并点击 CSS 类可找到其 `.class` 选择器：先在本文件的
+  `css``` / `styleSheet``` / `insertStyleSheet``` 模板字面量里找，再找
+  `<style>` 段，最后在 `**/*.{scss,css,less,ce}` 中搜索（含其它 `.ce` 组件）。
+- **`.ce` 文件**：三段内容会转发给 VS Code 内置的 TypeScript 语言服务 ——
+  `<script>` 段、`<template>` 内的表达式（`${...}` / `{...}`）、以及 `<cssvar>`
+  每一项的**值表达式**（`accentColor: this.count > 2 ? … : …`）。因此 import
+  进来的类、类成员、继承成员都能精确跳转——目标在别的文件时按原样跳；目标落在
+  组件类体里时，会映射回本文件的 `<script>` 段。`<template>` 里的标记
+  （如 `class="..."`）不是 JS，走上面的 CSS 类查找；`<cssvar>` 的**键名**同理，
+  只有值是表达式。
+- **悬浮提示（hover）** 复用同一条转发的三段内容：悬浮某个符号时，显示与 `.ts`
+  文件里完全相同的签名与文档。标记部分**刻意不给提示** —— 没有正则兜底，
+  猜出来的 tooltip 比没有更糟。（悬浮装饰器的 `@` 符号本身没有提示，`.ce` 与
+  `.ts` 一致：TypeScript 只对标识符作答，不对标点作答。）
+- 不提供工作区符号搜索兜底——仅支持上述几类跳转。
 
 ### 7. HTML 注释切换
 在 `h\`\`` 模板内，`Ctrl+/` 默认插入的是 JS 行注释（`//`）。本扩展已将

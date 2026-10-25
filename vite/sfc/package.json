@@ -1,0 +1,65 @@
+{
+  "name": "vite-plugin-compelem-sfc",
+  "version": "0.4.1",
+  "author": "holyhigh2",
+  "description": "Vite plugin for compelem Single File Components (.ce files) with template, script, style, and cssvar sections.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./ce": {
+      "types": "./ce.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "ce.d.ts",
+    "README.md"
+  ],
+  "keywords": [
+    "vite",
+    "vite-plugin",
+    "compelem",
+    "sfc",
+    "single-file-component",
+    "web-components",
+    "custom-elements"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holyhigh2/compelem-extension"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "magic-string": "^0.30.10",
+    "typescript": "^5.5.4"
+  },
+  "peerDependencies": {
+    "@compelem/compiler": "^0.30.0-beta.4",
+    "compelem": "^0.30.0-beta.4",
+    "sass": ">=1.60.0",
+    "vite": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "sass": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@compelem/compiler": "^0.30.0-beta.4",
+    "compelem": "^0.30.0-beta.4",
+    "@types/node": "^20.19.43",
+    "sass": "^1.77.0",
+    "vite": "^5.4.0"
+  }
+}

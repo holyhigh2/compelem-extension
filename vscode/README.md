@@ -14,8 +14,28 @@ templates of a component's `render()` function.
   slot / html / classes / styles / model / bind ...`) have individually
   configurable colors.
 - When the cursor is on a tag, the matching opening/closing tag name is
-  highlighted.
-- Paired tags can be folded.
+  highlighted — including tags that live inside `${ifElse(...)}` /
+  `${forEach(...)}` / `${when(...)}` branches, where the pair is resolved inside
+  that branch instead of against the outer `<template>`.
+- In a `.ce` file, the `<script>` section is tokenized as `source.ts`, so it
+  matches the equivalent `.ts` file token for token — decorators (`@state`,
+  `@tag`, …) are colored the same way, and `Ctrl+/` inserts a `//` line comment
+  instead of an HTML comment.
+- In a `.ce` file, markup produced by a directive branch — the
+  `` () => h`...` `` inside `${ifElse(...)}` / `${forEach(...)}` / `${when(...)}` —
+  is highlighted as HTML exactly like the markup that sits directly in
+  `<template>`, at any nesting depth. The `${...}` parts around it stay
+  TypeScript.
+- Code folding:
+  - paired HTML tags inside `` `h`...` `` templates (`.ts` / `.tsx`) and inside
+    the `<template>` body of a `.ce` SFC;
+  - in `.ce` files, the `` h`...` `` bodies nested inside `${...}` directive
+    branches fold too, not just the tags that sit directly in `<template>`;
+  - in `.ce` files only: every top-level section tag (`<template>` / `<script>` /
+    `<style>` / `<cssvar>`) and every multi-line `{ ... }` block inside
+    `<script>` and `<style>`. Braces inside strings, comments, template-literal
+    interpolations and regular expressions are ignored.
+  - Toggle with `compelem.folding.enabled` (on by default).
 
 ### 2. Formatting
 - Right-click formatting of the HTML markup template inside `` `h`...` ``
@@ -27,6 +47,15 @@ templates of a component's `render()` function.
   command.
 - The number of indentation spaces can be set via `compelem.format.indentSize`
   (the default `0` means following the editor's `tabSize`).
+- In `.ce` files the `<script>` / `<style>` / `<cssvar>` bodies are formatted
+  with VS Code's own TypeScript / CSS formatters and indented **one level
+  below their section tag**, matching `<template>`. Non-CSS `<style>` bodies
+  (e.g. `lang="scss"`) are only re-indented — never handed to the CSS
+  formatter, which would rewrite their nesting.
+- Set `compelem.format.embeddedIndent` to `flush` to keep those bodies at
+  column 0 instead (the Vue convention). Prefer it when a `<script>` contains
+  multi-line template literals, whose leading whitespace is part of the
+  string. `compelem.format.embeddedSections: false` disables the pass entirely.
 
 ### 3. IntelliSense & Completion
 - Typing `<l-` (or a PascalCase prefix) inside `` `h`...` `` functions lists
@@ -59,6 +88,28 @@ templates of a component's `render()` function.
   instead.
 - Typing `@` outside templates suggests **decorators**: `@computed / @watch /
   @query / @tag / @prop / @csscope`, with auto-completion on acceptance.
+- **In `.ce` files**, completion inside `<script>`, inside a `<template>`
+  expression and inside a `<cssvar>` *value* is answered by the real TypeScript
+  language service (request forwarding), so types, methods and inherited members
+  are offered there — the regex-based `this.` list is only a fallback for the
+  cases the bridge cannot serve.
+- **`.ce` section tags** (`<style ...>`) complete both attribute names and
+  values. `lang` offers exactly `css / scss / sass` (dart-sass compiles the
+  non-CSS ones at build time; any other value is a build error), and `scope`
+  offers `inner / host / global` as a whitespace-separated list
+  (`scope="host inner"` — only the token under the caret is replaced and
+  already-written values are skipped). `<template>` / `<script>` / `<cssvar>`
+  take no attributes and get no suggestions. A section tag must start at column
+  0, matching the parser's own `^<(template|script|style|cssvar)` rule, so an
+  indented `<style>` is treated as a plain element inside the template and gets
+  no section attributes.
+  Values are reachable two ways: (1) accepting `lang` / `scope` inserts a
+  **choice snippet**, so the accepted values pop up right at the caret; (2)
+  inside the quotes, `Ctrl+Space`. Attribute values live **inside a string**,
+  and VS Code's default `editor.quickSuggestions.strings` is `"off"` — typing
+  inside a string never requests completion. This extension registers `"` and
+  `'` as trigger characters, so the list also appears the moment the opening
+  quote is typed.
 
 ### 4. Snippets
 - `render` → generates a `render()` that returns an `` `h`...` `` function
@@ -85,15 +136,49 @@ templates of a component's `render()` function.
 - `@event="${this.onXxx}"` values must be function references (method,
   arrow-function field, or `function` field) — missing members and non-function
   members are flagged.
+- **Shape rules for the `<script>` section** (a `.ce` with a `<template>` must
+  declare exactly one component class): `E-CE-CLASS-COUNT` (none, or more than
+  one), `E-CE-CLASS-EXPORT` (not exported), `E-CE-CLASS-BASE` (no `extends`, or
+  a base that cannot be traced to `CompElem` — `extends HTMLElement`, for
+  instance). Reported with source `compelem-sfc`, underlined on `class Name`.
+  The rules are **the build's own implementation** (`vite/sfc/src/script-rules.ts`
+  compiled into `out/vendor/`), so the editor and `vite build` cannot disagree.
+  Section detection follows the build too: a section tag must start at **column
+  0**, so an indented or single-line `<script>` does not exist as far as the
+  build is concerned and is reported as "no component class". A `.ce` without a
+  `<template>` is a plain module and is not checked.
+- **TypeScript errors in the `<script>` section** are produced by a private TS
+  language service and surface with source `ts` (e.g. `TS2322` type mismatch,
+  `TS2300` duplicate identifier). The canonical case: writing `class X` twice in
+  one `<script>` reports `TS2300 Duplicate identifier` on *both* declarations.
+  That is editor-side only; the build reports
+  `The symbol "X" has already been declared` from esbuild's TS→JS lowering step,
+  with the `.ce` line number.
 
-### 6. Navigation
+### 6. Navigation & hover
 - Hold Ctrl and click a component tag (`l-xx` / PascalCase) to jump to its
   `@tag` class definition.
 - Hold Ctrl and click a `this.xxx` reference to jump to that member's
   declaration.
-- Hold Ctrl and click a CSS class to find its `.class` selector in the style
-  files.
-- For cross-file lookups, it falls back to VS Code's workspace symbol search.
+- Hold Ctrl and click a CSS class to find its `.class` selector: first in the
+  `css` / `styleSheet` / `insertStyleSheet` template literals of the same file,
+  then in its `<style>` section, and finally across
+  `**/*.{scss,css,less,ce}` (other `.ce` components included).
+- **In `.ce` files**, three sections are forwarded to VS Code's built-in
+  TypeScript language service: the `<script>` section, the expressions inside
+  `<template>` (`${...}` / `{...}`), and the value expressions of every
+  `<cssvar>` entry (`accentColor: this.count > 2 ? … : …`). Imported classes,
+  class members and inherited members therefore resolve exactly — a target in
+  another file jumps there as-is, and a target inside the component class is
+  mapped back into this file's `<script>` section. Markup in `<template>`
+  (e.g. `class="..."`) is not JS and uses the CSS class lookup above, and so is
+  a `<cssvar>` *key* (only its value is an expression).
+- **Hovering** reuses the same three sections: hovering a symbol shows the same
+  signature and documentation TypeScript would show in a `.ts` file. Markup
+  gets no tooltip on purpose — there is no regex fallback, a guessed tooltip
+  being worse than none. (Hovering the `@` of a decorator shows nothing in
+  `.ce` and in `.ts` alike: TypeScript answers for identifiers, not punctuation.)
+- There is no workspace symbol search fallback — only the navigations above.
 
 ### 7. HTML comment toggling
 Inside an `h\`\`` template, `Ctrl+/` normally inserts a JS line comment (`//`).

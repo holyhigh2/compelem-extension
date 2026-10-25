@@ -1,0 +1,731 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Compelem CE",
+  "scopeName": "text.html.compelem-ce",
+  "fileTypes": [
+    "ce"
+  ],
+  "patterns": [
+    {
+      "include": "#ce-comment"
+    },
+    {
+      "include": "#ce-template-section"
+    },
+    {
+      "include": "#ce-style-section"
+    },
+    {
+      "include": "#ce-cssvar-section"
+    },
+    {
+      "include": "#ce-script-section"
+    }
+  ],
+  "repository": {
+    "ce-comment": {
+      "name": "comment.block.html",
+      "begin": "<!--",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      },
+      "end": "-->",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      }
+    },
+    "ce-template-section": {
+      "name": "meta.section.template.compelem-ce",
+      "begin": "(<)(template)\\b([^>]*)(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#ce-tag-attr"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "end": "(</)(template)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-html-comment"
+        },
+        {
+          "include": "#ce-html-tag"
+        },
+        {
+          "include": "#template-substitution"
+        }
+      ]
+    },
+    "ce-style-section": {
+      "name": "meta.section.style.compelem-ce",
+      "begin": "(<)(style)\\b([^>]*)(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#ce-tag-attr"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "end": "(</)(style)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-css-comment"
+        },
+        {
+          "include": "#ce-css-at-rule-block"
+        },
+        {
+          "include": "#ce-css-at-rule-statement"
+        },
+        {
+          "include": "#ce-css-ruleset"
+        },
+        {
+          "include": "#ce-css-decl"
+        }
+      ]
+    },
+    "ce-cssvar-section": {
+      "name": "meta.section.cssvar.compelem-ce",
+      "begin": "(<)(cssvar)\\b([^>]*)(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#ce-tag-attr"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "end": "(</)(cssvar)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-cssvar-decl"
+        }
+      ]
+    },
+    "ce-script-section": {
+      "name": "meta.section.script.compelem-ce",
+      "comment": "contentName is what makes `embeddedLanguages: { \"source.ts\": \"typescript\" }` in package.json mean anything: VS Code maps a *scope* to a language, and `source.ts` is otherwise never part of a token's scope stack (an `include` does not emit it). Without it the `<script>` body kept the compelem-ce language configuration — no lineComment, HTML indentation rules.",
+      "contentName": "source.ts",
+      "begin": "(<)(script)\\b([^>]*)(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#ce-tag-attr"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "end": "(</)(script)(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-decorator"
+        },
+        {
+          "include": "source.ts"
+        }
+      ]
+    },
+    "ce-decorator": {
+      "comment": "`@state` / `@tag` / … — must come BEFORE the source.ts include, or the TypeScript grammar claims the identifier first and this rule never fires. Rationale: the TS grammar scopes a decorator identifier as `variable.other.readwrite.ts`, and a real .ts file is then *repainted* by tsserver's semantic tokens (type `function` -> `entity.name.function.ts`). A compelem-ce document receives no semantic tokens at all, so without this rule `@state` stayed plain black in a .ce file while the identical code was olive in a .ts file. Reproducing the end state in TextMate keeps the two visually identical.",
+      "name": "meta.decorator.ts",
+      "match": "(@)([A-Za-z_$][\\w$]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.decorator.ts"
+        },
+        "2": {
+          "name": "entity.name.function.ts"
+        }
+      }
+    },
+    "ce-tag-attr": {
+      "name": "meta.attribute.html",
+      "match": "([a-zA-Z_-][\\w-]*)\\s*(=)?\\s*(\"[^\"]*\"|'[^']*')?",
+      "captures": {
+        "1": {
+          "name": "entity.other.attribute-name.html"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.html"
+        },
+        "3": {
+          "name": "string.quoted.double.html"
+        }
+      }
+    },
+    "ce-html-comment": {
+      "name": "comment.block.html",
+      "begin": "<!--",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      },
+      "end": "-->",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.html"
+        }
+      }
+    },
+    "ce-html-tag": {
+      "name": "meta.tag.html",
+      "begin": "(</?)([a-zA-Z][a-zA-Z0-9-]*)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        }
+      },
+      "end": "(/?>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-substitution"
+        },
+        {
+          "include": "#ce-html-attr-value"
+        },
+        {
+          "include": "#ce-html-attr"
+        }
+      ]
+    },
+    "ce-html-attr": {
+      "name": "meta.attribute.html",
+      "match": "([.?@*]?[a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": {
+          "name": "entity.other.attribute-name.html"
+        }
+      }
+    },
+    "ce-html-attr-value": {
+      "name": "meta.attribute.html",
+      "begin": "=\\s*(\"|')",
+      "beginCaptures": {
+        "0": {
+          "name": "keyword.operator.assignment.html"
+        },
+        "1": {
+          "name": "punctuation.definition.string.begin.html"
+        }
+      },
+      "end": "(\"|')",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.string.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-substitution"
+        },
+        {
+          "match": "[^\"`$]+",
+          "name": "string.quoted.double.html"
+        }
+      ]
+    },
+    "ce-cssvar-decl": {
+      "comment": "A cssvar declaration: key: value;",
+      "match": "\\s*([a-zA-Z_$][\\w$]*)\\s*(:)\\s*(.*?)\\s*(;)?\\s*$",
+      "captures": {
+        "1": {
+          "name": "variable.css"
+        },
+        "2": {
+          "name": "punctuation.separator.css"
+        },
+        "3": {
+          "patterns": [
+            {
+              "include": "#template-substitution"
+            },
+            {
+              "include": "source.ts"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.terminator.css"
+        }
+      }
+    },
+    "ce-css-comment": {
+      "name": "comment.block.css",
+      "begin": "/\\*",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.css"
+        }
+      },
+      "end": "\\*/",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.css"
+        }
+      }
+    },
+    "ce-css-at-rule-block": {
+      "name": "meta.at-rule.block.css",
+      "begin": "(@[a-zA-Z-]+)\\b((?:[^{};])*?)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.at-rule.css"
+        },
+        "2": {
+          "name": "meta.at-rule.prelude.css"
+        },
+        "3": {
+          "name": "punctuation.section.block.begin.css"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.css"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-css-comment"
+        },
+        {
+          "include": "#ce-css-at-rule-block"
+        },
+        {
+          "include": "#ce-css-at-rule-statement"
+        },
+        {
+          "include": "#ce-css-ruleset"
+        },
+        {
+          "include": "#ce-css-decl"
+        }
+      ]
+    },
+    "ce-css-at-rule-statement": {
+      "name": "meta.at-rule.statement.css",
+      "begin": "(@[a-zA-Z-]+)\\b",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.at-rule.css"
+        }
+      },
+      "end": "(;)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.css"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-css-function"
+        },
+        {
+          "include": "#ce-css-string"
+        },
+        {
+          "include": "#ce-css-number"
+        },
+        {
+          "include": "#ce-css-keyword-value"
+        }
+      ]
+    },
+    "ce-css-ruleset": {
+      "name": "meta.rule.css",
+      "begin": "((?:[^{};])+?)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "meta.selector.css",
+          "patterns": [
+            {
+              "include": "#ce-css-selector"
+            }
+          ]
+        },
+        "2": {
+          "name": "punctuation.section.block.begin.css"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.css"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-css-comment"
+        },
+        {
+          "include": "#ce-css-at-rule-block"
+        },
+        {
+          "include": "#ce-css-at-rule-statement"
+        },
+        {
+          "include": "#ce-css-ruleset"
+        },
+        {
+          "include": "#ce-css-decl"
+        }
+      ]
+    },
+    "ce-css-selector": {
+      "patterns": [
+        {
+          "include": "#ce-css-sel-pseudo-element"
+        },
+        {
+          "include": "#ce-css-sel-pseudo-class"
+        },
+        {
+          "include": "#ce-css-sel-class"
+        },
+        {
+          "include": "#ce-css-sel-id"
+        },
+        {
+          "include": "#ce-css-sel-wildcard"
+        },
+        {
+          "include": "#ce-css-sel-type"
+        },
+        {
+          "match": "\\s*[>+~]\\s*",
+          "name": "keyword.operator.combinator.css"
+        },
+        {
+          "match": ",",
+          "name": "punctuation.separator.list.comma.css"
+        }
+      ]
+    },
+    "ce-css-sel-pseudo-element": {
+      "match": "(::)([a-zA-Z-]+)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.css"
+        },
+        "2": {
+          "name": "entity.other.attribute-name.pseudo-element.css"
+        }
+      }
+    },
+    "ce-css-sel-pseudo-class": {
+      "match": "(:)([a-zA-Z-]+)(\\([^)]*\\))?",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.css"
+        },
+        "2": {
+          "name": "entity.other.attribute-name.pseudo-class.css"
+        },
+        "3": {
+          "name": "meta.brace.css"
+        }
+      }
+    },
+    "ce-css-sel-class": {
+      "match": "(\\.)([a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.css"
+        },
+        "2": {
+          "name": "entity.other.attribute-name.class.css"
+        }
+      }
+    },
+    "ce-css-sel-id": {
+      "match": "(#)([a-zA-Z_-][\\w-]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.entity.css"
+        },
+        "2": {
+          "name": "entity.other.attribute-name.id.css"
+        }
+      }
+    },
+    "ce-css-sel-wildcard": {
+      "match": "\\*",
+      "name": "entity.name.tag.wildcard.css"
+    },
+    "ce-css-sel-type": {
+      "match": "[a-zA-Z][\\w-]*",
+      "name": "entity.name.tag.css"
+    },
+    "ce-css-decl": {
+      "name": "meta.declaration.css",
+      "begin": "(--[\\w-]+|[a-zA-Z-]+)\\s*(:)",
+      "beginCaptures": {
+        "1": {
+          "name": "support.type.property-name.css"
+        },
+        "2": {
+          "name": "punctuation.separator.css"
+        }
+      },
+      "end": "(;)|(?=\\})",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.css"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#template-substitution"
+        },
+        {
+          "include": "#ce-css-important"
+        },
+        {
+          "include": "#ce-css-color"
+        },
+        {
+          "include": "#ce-css-number"
+        },
+        {
+          "include": "#ce-css-function"
+        },
+        {
+          "include": "#ce-css-string"
+        },
+        {
+          "include": "#ce-css-variable"
+        },
+        {
+          "include": "#ce-css-keyword-value"
+        }
+      ]
+    },
+    "ce-css-color": {
+      "match": "#[0-9a-fA-F]{3,8}\\b",
+      "name": "constant.color.css"
+    },
+    "ce-css-number": {
+      "match": "[-+]?\\d*\\.?\\d+(px|em|rem|ex|ch|vw|vh|vmin|vmax|%|s|ms|deg|rad|grad|turn|fr|pt|pc|in|cm|mm|Hz|kHz|dpi|dpcm|dppx|x|q)?",
+      "captures": {
+        "1": {
+          "name": "keyword.other.unit.css"
+        }
+      }
+    },
+    "ce-css-function": {
+      "name": "meta.function-call.css",
+      "begin": "([a-zA-Z-]+)\\s*(\\()",
+      "beginCaptures": {
+        "1": {
+          "name": "support.function.css"
+        },
+        "2": {
+          "name": "punctuation.section.parens.begin.css"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.parens.end.css"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#ce-css-variable"
+        },
+        {
+          "include": "#ce-css-color"
+        },
+        {
+          "include": "#ce-css-number"
+        },
+        {
+          "include": "#ce-css-string"
+        },
+        {
+          "include": "#ce-css-keyword-value"
+        }
+      ]
+    },
+    "ce-css-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.css",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.css"
+            }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.css"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.css"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.css",
+          "begin": "'",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.css"
+            }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.css"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.css"
+            }
+          ]
+        }
+      ]
+    },
+    "ce-css-variable": {
+      "match": "--[\\w-]+",
+      "name": "variable.other.css"
+    },
+    "ce-css-important": {
+      "match": "!\\s*important\\b",
+      "name": "keyword.important.css"
+    },
+    "ce-css-keyword-value": {
+      "match": "[a-zA-Z][\\w-]*",
+      "name": "support.constant.property-value.css"
+    },
+    "template-substitution": {
+      "name": "meta.template.expression.ts",
+      "contentName": "meta.embedded.line.ts",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.begin.ts"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.template-expression.end.ts"
+        }
+      },
+      "patterns": [
+        {
+          "include": "source.ts"
+        }
+      ]
+    }
+  }
+}

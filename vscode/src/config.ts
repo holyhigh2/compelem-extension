@@ -15,6 +15,12 @@ export interface CompelemConfig {
     autoCloseTags: boolean;
     autoInsertPropValue: boolean;
     autoInsertAttrQuotes: boolean;
+    /**
+     * Forward `.ce` requests to the real TypeScript / CSS language services
+     * (see `embedded.ts`). Off → the extension falls back to its own regex
+     * based `this.` completion only.
+     */
+    embedded: boolean;
     tailwind: { enabled: boolean; customClasses: string[] };
   };
   diagnostics: {
@@ -26,14 +32,41 @@ export interface CompelemConfig {
       decoratorUsage: boolean;
       emitEvents: boolean;
       eventHandler: boolean;
+      /** E-STATE-ARG: `@state(...)` only accepts StateOption keys. */
+      stateArg: boolean;
+      /** E-PROP-ARG: `@prop(...)` only accepts PropOption keys. */
+      propArg: boolean;
+      /** E-PROP-ASSIGN: non-model props must not be assigned inside the component. */
+      propAssignment: boolean;
+      /** E-MUTATE-MODIFIER: `@mutate` needs one of .attr/.child/.char/.tree. */
+      mutateModifier: boolean;
+      /** E-SUPER-IN-TEMPLATE: no `super` expressions inside render() templates. */
+      superInTemplate: boolean;
       tagDirectivePlacement: boolean;
       textDirectivePlacement: boolean;
+      /** Type-check the `<script>` section of a `.ce` file with a real language service. */
+      ceTypeCheck: boolean;
+      /**
+       * E-CE-CLASS-*: a `.ce` with a `<template>` must declare exactly one
+       * exported CompElem subclass in `<script>`. Runs the build's own rule.
+       */
+      scriptShape: boolean;
     };
     severity: { error: vscode.DiagnosticSeverity | null; warning: vscode.DiagnosticSeverity | null };
   };
   folding: { enabled: boolean };
   navigation: { enabled: boolean };
-  format: { enabled: boolean; indentSize: number };
+  /**
+   * Indentation of the `<script>` / `<style>` / `<cssvar>` bodies in a `.ce`
+   * file: `tag` puts them one level below the section tag (matching
+   * `<template>`), `flush` leaves them at column 0.
+   */
+  format: {
+    enabled: boolean;
+    indentSize: number;
+    embeddedSections: boolean;
+    embeddedIndent: "tag" | "flush";
+  };
   directives: { functions: string[] };
   componentIndex: { patterns: string[] };
 }
@@ -55,6 +88,30 @@ function toSeverity(
       return null;
   }
 }
+
+/**
+ * Default globs for the component index (`l-xx` tags → completions / go to
+ * definition). `!`-prefixed entries are exclusions.
+ *
+ * ⚠️ 这是**唯一**一份默认值。历史上 `componentIndex.ts` 的 `scan()` 与
+ * `startWatching()` 各内联一份、`package.json` 的 `contributes` 又声明一份，
+ * 三者互不相同：
+ *
+ *   scan():            ts            （缺 .tsx / .ce）
+ *   startWatching():   ts, tsx, ce
+ *   package.json:      ts, ce        （缺 .tsx —— 且它才是生效的那份，
+ *                                     因为 `get(key, default)` 只在设置
+ *                                     完全未定义时才用代码默认值，而
+ *                                     contributes 已经把默认值定义了）
+ *
+ * 结论：`.tsx` 组件从来没进过索引，`.ce` 只靠 watcher 增量补。改默认值只改这里。
+ */
+export const DEFAULT_COMPONENT_INDEX_PATTERNS = [
+  "**/src/**/*.ts",
+  "**/src/**/*.tsx",
+  "**/src/**/*.ce",
+  "!**/node_modules/**",
+];
 
 const DEFAULT_DIRECTIVE_FUNCTIONS = [
   "show",
@@ -106,6 +163,7 @@ export function getConfig(): CompelemConfig {
         "completion.autoInsertAttrQuotes",
         true
       ),
+      embedded: c.get<boolean>("completion.embedded", true),
       tailwind: {
         enabled: c.get<boolean>("completion.tailwind.enabled", true),
         customClasses: c.get<string[]>("completion.tailwind.customClasses", []),
@@ -126,6 +184,20 @@ export function getConfig(): CompelemConfig {
         ),
         emitEvents: c.get<boolean>("diagnostics.rules.emitEvents", true),
         eventHandler: c.get<boolean>("diagnostics.rules.eventHandler", true),
+        stateArg: c.get<boolean>("diagnostics.rules.stateArg", true),
+        propArg: c.get<boolean>("diagnostics.rules.propArg", true),
+        propAssignment: c.get<boolean>(
+          "diagnostics.rules.propAssignment",
+          true
+        ),
+        mutateModifier: c.get<boolean>(
+          "diagnostics.rules.mutateModifier",
+          true
+        ),
+        superInTemplate: c.get<boolean>(
+          "diagnostics.rules.superInTemplate",
+          true
+        ),
         tagDirectivePlacement: c.get<boolean>(
           "diagnostics.rules.tagDirectivePlacement",
           true
@@ -134,6 +206,8 @@ export function getConfig(): CompelemConfig {
           "diagnostics.rules.textDirectivePlacement",
           true
         ),
+        ceTypeCheck: c.get<boolean>("diagnostics.rules.ceTypeCheck", true),
+        scriptShape: c.get<boolean>("diagnostics.rules.scriptShape", true),
       },
       severity: {
         error: toSeverity(rawSeverity.error),
@@ -145,6 +219,8 @@ export function getConfig(): CompelemConfig {
     format: {
       enabled: c.get<boolean>("format.enabled", true),
       indentSize: c.get<number>("format.indentSize", 0),
+      embeddedSections: c.get<boolean>("format.embeddedSections", true),
+      embeddedIndent: c.get<"tag" | "flush">("format.embeddedIndent", "tag"),
     },
     directives: {
       functions: c.get<string[]>(
@@ -153,11 +229,10 @@ export function getConfig(): CompelemConfig {
       ),
     },
     componentIndex: {
-      patterns: c.get<string[]>("componentIndex.patterns", [
-        "**/src/**/*.ts",
-        "**/src/**/*.tsx",
-        "!**/node_modules/**",
-      ]),
+      patterns: c.get<string[]>(
+        "componentIndex.patterns",
+        DEFAULT_COMPONENT_INDEX_PATTERNS
+      ),
     },
   };
 }

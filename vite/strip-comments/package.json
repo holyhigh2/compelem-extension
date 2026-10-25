@@ -1,18 +1,24 @@
 {
   "name": "vite-plugin-compelem-strip-comments",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "holyhigh2",
   "description": "Vite plugin that strips HTML comments inside compelem h`` templates from TS/TSX sources at compile time.",
   "type": "module",
-  "main": "./index.js",
-  "module": "./index.js",
-  "types": "./index.d.ts",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./index.js",
-      "types": "./index.d.ts"
-    }
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./package.json": "./package.json"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [
     "vite",
     "vite-plugin",
@@ -28,8 +34,9 @@
     "url": "https://github.com/holyhigh2/compelem-extension"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.copyFileSync('package.json','dist/package.json');fs.copyFileSync('README.md','dist/README.md')\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "magic-string": "^0.30.10"

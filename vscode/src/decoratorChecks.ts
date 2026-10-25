@@ -11,14 +11,26 @@ import { docRangeAt } from "./utils";
  *  - `@watch(...)` may only decorate a method;
  *  - `@computed` may only decorate a non-static getter;
  *  - `@emits(...)` / `@tag(...)` may only decorate a class declaration;
+ *  - `@event(...)` may only decorate an instance method (its handler);
+ *  - `@debounced` / `@throttled` / `@onced` may only decorate a non-static
+ *    instance method (the compiler rejects static / private / accessor targets);
  *  - `this.emit(<event>, ...)` — the first argument's event name must have
  *    been declared in the class' `@emits(...)` decorator. Classes without an
  *    `@emits` decorator are not checked (avoids noise on legacy code).
+ *  - `@state(...)` / `@prop(...)` options — only the keys accepted by the
+ *    runtime option types are allowed (E-STATE-ARG / E-PROP-ARG mirrors the
+ *    compiler's closed-set check, e.g. the removed `{prop:'x'}` form).
+ *  - `this.<prop> = ...` inside a component — assigning a non-`model` prop is
+ *    rejected by the compiler (E-PROP-ASSIGN); mirrors that one-way data-flow
+ *    convention. `model: true` props are writable and therefore allowed.
  */
 
 export interface DecoratorCheckOptions {
   decoratorUsage: boolean;
   emitEvents: boolean;
+  stateArg: boolean;
+  propArg: boolean;
+  propAssignment: boolean;
 }
 
 interface ClassDecl {
@@ -153,12 +165,37 @@ function findClasses(text: string): ClassDecl[] {
   return out;
 }
 
+/** Escapes regex-special characters so a declared event pattern can be
+ *  turned into a literal matcher (with `*` as a glob wildcard). */
+function escapeRegex(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    if (".+?^${}()|[]\\".indexOf(ch) >= 0) out += "\\" + ch;
+    else out += ch;
+  }
+  return out;
+}
+
+/** Returns true if `emitted` is declared in `allowed` (exact match, or
+ *  matches a declared glob pattern such as `update:*`). */
+function eventDeclared(allowed: Set<string>, emitted: string): boolean {
+  if (allowed.has(emitted)) return true;
+  for (const decl of allowed) {
+    if (decl.includes("*")) {
+      const re = new RegExp(
+        "^" + escapeRegex(decl).split("*").join(".*") + "$"
+      );
+      if (re.test(emitted)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Every event name a class may emit: its own `@emits` plus every ancestor's,
  * walked along the `extends` chain (any depth, cycle-safe, capped).
  */
-function collectEmitEvents(classes: ClassDecl[], cls: ClassDecl): Set<string> {
-  const out = new Set<string>();
+function collectEmitEvents(classes: ClassDecl[], cls: ClassDecl): Set<string> {  const out = new Set<string>();
   const visited = new Set<string>();
   let cur: ClassDecl | undefined = cls;
   for (let i = 0; i < 16 && cur && !visited.has(cur.name); i++) {
@@ -248,7 +285,14 @@ type TargetKind =
 
 /** What kind of declaration starts at offset `i`. */
 function targetKindAt(text: string, i: number): TargetKind {
-  const rest = text.slice(i);
+  let rest = text.slice(i);
+  // Skip access modifiers / readonly that may precede the member.
+  // (`static` / `async` are handled below, so we don't strip them here.)
+  for (;;) {
+    const m = /^(?:private|public|protected|readonly)\s+/.exec(rest);
+    if (!m) break;
+    rest = rest.slice(m[0].length);
+  }
   if (/^(?:export\s+(?:default\s+)?)?class\b/.test(rest)) return "class";
   if (/^static\s+get\b/.test(rest)) return "static-get";
   if (/^static\s+async\s+[A-Za-z_$][\w$]*\s*\(/.test(rest)) return "method";
@@ -290,8 +334,31 @@ function getterBody(
     }
   }
   let l = k;
+  // After the parameter list, there may be a return-type annotation
+  // (e.g. `get foo(): string {`). Skip whitespace and any balanced
+  // type annotation, then land on the body `{` at bracket depth 0.
   while (l < text.length && /\s/.test(text[l])) l++;
-  if (text[l] !== "{") return undefined;
+  if (text[l] === ":") {
+    let bDepth = 0;
+    let q = l + 1;
+    for (; q < text.length; q++) {
+      const cc = text[q];
+      if (cc === "<" || cc === "(" || cc === "[") bDepth++;
+      else if (cc === ">" || cc === ")" || cc === "]") bDepth--;
+      else if (cc === "{") {
+        if (bDepth === 0) {
+          l = q;
+          break;
+        }
+        bDepth++;
+      } else if (cc === "}") bDepth--;
+      else if (cc === ";") {
+        l = text.length;
+        break;
+      }
+    }
+  }
+  if (l >= text.length || text[l] !== "{") return undefined;
   const open = l;
   depth = 0;
   for (let q = open; q < text.length; q++) {
@@ -422,6 +489,245 @@ function arrayContent(e: string): string | undefined {
   return undefined;
 }
 
+// ---------------------------------------------------------------------------
+// decorator argument / option parsing (mirrors the compiler's closed-set
+// checks in field-extract.ts)
+// ---------------------------------------------------------------------------
+
+/** Option keys accepted by the runtime `PropOption` / `StateOption` types. */
+const PROP_OPTION_KEYS = new Set([
+  "shallow",
+  "type",
+  "required",
+  "model",
+  "attribute",
+  "hasChanged",
+  "converter",
+  "isValid",
+]);
+const STATE_OPTION_KEYS = new Set(["shallow", "hasChanged"]);
+
+/** The raw argument text of `@name(...)` at `at` (undefined when no call). */
+function decoratorArgs(
+  text: string,
+  at: number,
+  nameLen: number
+): { text: string; start: number } | undefined {
+  let t = at + 1 + nameLen;
+  while (t < text.length && /\s/.test(text[t])) t++;
+  if (text[t] !== "(") return undefined;
+  const start = t + 1;
+  let depth = 1;
+  for (let q = start; q < text.length; q++) {
+    const c = text[q];
+    if (c === "'") {
+      q = skipString(text, q, "'") - 1;
+      continue;
+    }
+    if (c === '"') {
+      q = skipString(text, q, '"') - 1;
+      continue;
+    }
+    if (c === "`") {
+      q = skipTemplate(text, q) - 1;
+      continue;
+    }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      depth--;
+      if (depth === 0) return { text: text.slice(start, q), start };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Explicit keys of an object-literal option bag. Returns `undefined` for
+ * anything we cannot statically inspect (identifier, call, non-object), and
+ * `opaque: true` when the literal contains a spread — in that case only the
+ * explicitly written keys are judged (the compiler behaves the same way).
+ */
+function optionKeysOf(
+  expr: string
+): { keys: string[]; opaque: boolean } | undefined {
+  const e = expr.trim();
+  if (!e.startsWith("{") || !e.endsWith("}")) return undefined;
+  const keys: string[] = [];
+  let opaque = false;
+  for (const part of splitTopLevelArgs(e.slice(1, -1))) {
+    const p = part.trim();
+    if (!p) continue;
+    if (p.startsWith("...")) {
+      opaque = true;
+      continue;
+    }
+    if (p.startsWith("[")) continue; // computed key — cannot prove
+    const m =
+      /^(?:async\s+)?(?:['"]([^'"]+)['"]|([A-Za-z_$][\w$]*))\s*(?::|\(|$|=)/.exec(
+        p
+      );
+    if (!m) continue;
+    keys.push(m[1] ?? m[2]);
+  }
+  return { keys, opaque };
+}
+
+/**
+ * `model` option of an object-literal bag:
+ * `"absent"` / `"true"` / `"false"` / `"unknown"` (spread, shorthand or a
+ * non-boolean-literal value — never guess in that case).
+ */
+function modelOptionOf(expr: string): "absent" | "true" | "false" | "unknown" {
+  const e = expr.trim();
+  if (!e.startsWith("{") || !e.endsWith("}")) return "unknown";
+  for (const part of splitTopLevelArgs(e.slice(1, -1))) {
+    const p = part.trim();
+    if (!p) continue;
+    if (p.startsWith("...")) return "unknown";
+    if (p.startsWith("[")) continue;
+    const m =
+      /^(?:async\s+)?(?:['"]([^'"]+)['"]|([A-Za-z_$][\w$]*))\s*(?::([\s\S]*)|\(|$)/.exec(
+        p
+      );
+    if (!m) continue;
+    if ((m[1] ?? m[2]) !== "model") continue;
+    const v = (m[3] ?? "").trim();
+    if (!v) return "unknown"; // shorthand or method form
+    if (/^true\b/.test(v)) return "true";
+    if (/^false\b/.test(v)) return "false";
+    return "unknown";
+  }
+  return "absent";
+}
+
+/**
+ * Header text of the class member that lexically contains `pos`: everything
+ * from the member's start up to its body `{` (or, for a field, up to `pos`).
+ *
+ * Members are separated by `;` or by the closing `}` of a method body at class
+ * level; nested blocks (`if`, arrow bodies, object literals) never reset the
+ * header. Used to tell whether an assignment sits inside a `static` member,
+ * where `this` refers to the class rather than to an instance.
+ */
+function enclosingMemberHeader(
+  text: string,
+  cls: ClassDecl,
+  pos: number
+): string {
+  let depth = 0;
+  let memberStart = cls.bodyStart;
+  let headerStart = cls.bodyStart;
+  let braceAt = -1;
+  for (let i = cls.bodyStart; i < pos; i++) {
+    const c = text[i];
+    if (c === "'") {
+      i = skipString(text, i, "'") - 1;
+      continue;
+    }
+    if (c === '"') {
+      i = skipString(text, i, '"') - 1;
+      continue;
+    }
+    if (c === "`") {
+      i = skipTemplate(text, i) - 1;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "/") {
+      const nl = text.indexOf("\n", i);
+      i = nl < 0 ? text.length : nl;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      const e = text.indexOf("*/", i + 2);
+      i = e < 0 ? text.length : e + 1;
+      continue;
+    }
+    if (c === "{") {
+      if (depth === 0) {
+        headerStart = memberStart;
+        braceAt = i;
+      }
+      depth++;
+      continue;
+    }
+    if (c === "}") {
+      depth--;
+      if (depth <= 0) {
+        depth = 0;
+        memberStart = i + 1;
+        headerStart = i + 1;
+        braceAt = -1;
+      }
+      continue;
+    }
+    if (c === ";" && depth === 0) {
+      memberStart = i + 1;
+      headerStart = i + 1;
+      braceAt = -1;
+    }
+  }
+  return braceAt >= 0
+    ? text.slice(headerStart, braceAt)
+    : text.slice(memberStart, pos);
+}
+
+/** `true` → the class member that contains `pos` is declared `static`. */
+function isInsideStaticMember(
+  text: string,
+  cls: ClassDecl,
+  pos: number
+): boolean {
+  return /\bstatic\b/.test(enclosingMemberHeader(text, cls, pos));
+}
+
+type PropModel = "true" | "false" | "unknown";
+
+/** `@prop` fields per class (name → writability) for E-PROP-ASSIGN. */
+function collectPropFields(
+  text: string,
+  classes: ClassDecl[]
+): Map<string, Map<string, PropModel>> {
+  const out = new Map<string, Map<string, PropModel>>();
+  scanDecorators(text, (name, at) => {
+    if (name !== "prop") return;
+    const args = decoratorArgs(text, at, name.length);
+    const decl = skipToDeclaration(
+      text,
+      skipDecoratorAndArgs(text, at, name.length)
+    );
+    const field = /^([A-Za-z_$][\w$]*)\s*[;:!?=]/.exec(text.slice(decl));
+    if (!field) return;
+    const cls = classes.find((c) => decl >= c.bodyStart && decl < c.bodyEnd);
+    if (!cls) return;
+    const raw = args ? modelOptionOf(args.text) : "false";
+    const model: PropModel = raw === "absent" ? "false" : raw;
+    let map = out.get(cls.name);
+    if (!map) out.set(cls.name, (map = new Map()));
+    map.set(field[1], model);
+  });
+  return out;
+}
+
+/** Nearest `@prop` declaration along the same-file `extends` chain. */
+function propModelFor(
+  classes: ClassDecl[],
+  fields: Map<string, Map<string, PropModel>>,
+  cls: ClassDecl,
+  propName: string
+): PropModel | undefined {
+  const seen = new Set<string>();
+  let cur: ClassDecl | undefined = cls;
+  for (let i = 0; i < 16 && cur && !seen.has(cur.name); i++) {
+    seen.add(cur.name);
+    const m = fields.get(cur.name)?.get(propName);
+    if (m) return m;
+    cur = cur.superName
+      ? classes.find((c) => c.name === cur!.superName)
+      : undefined;
+  }
+  return undefined;
+}
+
 function isCssTemplate(expr: string): boolean {
   return /^css\s*(`|\()/.test(expr);
 }
@@ -474,7 +780,7 @@ function parseArgs(args: string): string[] {
  * literals, template literals and comments are skipped, so decorator / emit
  * patterns inside them are never matched.
  */
-function scanCode(text: string, fn: (i: number) => void): void {
+export function scanCode(text: string, fn: (i: number) => void): void {
   let i = 0;
   while (i < text.length) {
     const c = text[i];
@@ -512,9 +818,10 @@ function scanDecorators(
 ): void {
   scanCode(text, (i) => {
     if (text[i] !== "@") return;
-    const m = /^(csscope|watch|computed|emits|tag)\b/.exec(
-      text.slice(i + 1)
-    );
+    const m =
+      /^(csscope|watch|computed|emits|tag|prop|state|query|queryAll|debounced|throttled|onced|event)\b/.exec(
+        text.slice(i + 1)
+      );
     if (m) fn(m[1], i);
   });
 }
@@ -552,7 +859,7 @@ function skipDecoratorAndArgs(
 function firstEmitArg(
   text: string,
   openParen: number
-): { value: string; start: number; length: number } | undefined {
+): { value: string; start: number; length: number; kind: "string" | "identifier" } | undefined {
   let j = openParen + 1;
   while (j < text.length && /\s/.test(text[j])) j++;
   const start = j;
@@ -560,7 +867,9 @@ function firstEmitArg(
     text.slice(j)
   );
   if (!m) return undefined;
-  return { value: m[1] ?? m[2] ?? m[3], start, length: m[0].length };
+  const kind: "string" | "identifier" =
+    m[1] !== undefined || m[2] !== undefined ? "string" : "identifier";
+  return { value: m[1] ?? m[2] ?? m[3], start, length: m[0].length, kind };
 }
 
 // ---------------------------------------------------------------------------
@@ -678,9 +987,104 @@ export function checkDecorators(
             message = "@tag can only be used on a class";
           }
           break;
+        // E-DECO-TARGET equivalents — the compiler's conventions.ts is the
+        // source of truth; these mirror its target table so editor and build
+        // agree.
+        case "debounced":
+        case "throttled":
+        case "onced":
+          if (kind !== "method") {
+            bad = true;
+            message = `@${name} can only be used on a non-static instance method`;
+          }
+          break;
+        case "query":
+        case "queryAll":
+          // Field declarations land in "other" via targetKindAt; any
+          // method / accessor / class target is wrong.
+          if (kind !== "other") {
+            bad = true;
+            message = `@${name} can only be used on a field`;
+          }
+          break;
+        case "event":
+          if (kind !== "method") {
+            bad = true;
+            message = "@event can only be used on a non-static instance method";
+          }
+          break;
       }
       if (bad) push(sevError, at + 1, name.length, message);
     });
+  }
+
+  // --- E-STATE-ARG / E-PROP-ARG: option bags must use runtime keys ---------
+  if (opts.stateArg || opts.propArg) {
+    scanDecorators(text, (name, at) => {
+      if (name !== "state" && name !== "prop") return;
+      if (name === "state" && !opts.stateArg) return;
+      if (name === "prop" && !opts.propArg) return;
+      const args = decoratorArgs(text, at, name.length);
+      if (!args) return; // bare @state / @prop
+      const parts = splitTopLevelArgs(args.text).filter((p) => p.trim());
+      if (parts.length !== 1) {
+        push(
+          sevError,
+          args.start,
+          args.text.length,
+          `E-${name.toUpperCase()}-ARG: @${name} must be called with no arguments or a single options object`
+        );
+        return;
+      }
+      const info = optionKeysOf(parts[0]);
+      if (!info) return; // identifier / spread / dynamic — cannot prove
+      const allowed = name === "state" ? STATE_OPTION_KEYS : PROP_OPTION_KEYS;
+      const bad = info.keys.filter((k) => !allowed.has(k));
+      if (!bad.length) return;
+      const list = bad.map((k) => `'${k}'`).join("、");
+      push(
+        sevError,
+        args.start,
+        args.text.length,
+        name === "state"
+          ? `E-STATE-ARG: @state option(s) ${list} are not supported — StateOption only supports ${[
+              ...STATE_OPTION_KEYS,
+            ].join(" / ")}; write the initial value / seed on the field initializer instead`
+          : `E-PROP-ARG: @prop option(s) ${list} are not supported — PropOption only supports ${[
+              ...PROP_OPTION_KEYS,
+            ].join(" / ")}; write the default value on the field initializer instead`
+      );
+    });
+  }
+
+  // --- E-PROP-ASSIGN: non-model props are read-only inside the component ---
+  if (opts.propAssignment) {
+    const propFields = collectPropFields(text, classes);
+    for (const cls of classes) {
+      scanCode(text, (i) => {
+        if (i < cls.bodyStart || i >= cls.bodyEnd) return;
+        if (i > 0 && /[\w$]/.test(text[i - 1])) return;
+        const m =
+          /^this\s*\.\s*([A-Za-z_$][\w$]*)\s*(?:>>>=|>>=|<<=|\*\*=|&&=|\|\|=|\?\?=|[+\-*/%&|^]=|=)(?![=>])/.exec(
+            text.slice(i)
+          );
+        if (!m) return;
+        // `typeof this.x` is a TYPE query, not a value reference. In a field
+        // declaration the type annotation is followed by the initializer, so
+        // `@state y: typeof this.data = []` matches the assignment regex while
+        // nothing is actually assigned. The compiler (AST-based) accepts it, so
+        // the editor must stay silent too.
+        if (/\btypeof\s*$/.test(text.slice(Math.max(0, i - 32), i))) return;
+        if (isInsideStaticMember(text, cls, i)) return;
+        if (propModelFor(classes, propFields, cls, m[1]) !== "false") return;
+        push(
+          sevError,
+          i,
+          m[0].length,
+          `E-PROP-ASSIGN: cannot assign to prop '${m[1]}' inside the component (props are one-way from the outside; use \`model: true\` or updateProps)`
+        );
+      });
+    }
   }
 
   // --- this.emit(...) must match the class' @emits ------------------------
@@ -701,7 +1105,10 @@ export function checkDecorators(
       if (!allowed.size) return; // no @emits anywhere on the chain → don't police
       const arg = firstEmitArg(text, openParen);
       if (arg === undefined) return; // dynamic / empty argument — can't check
-      if (!allowed.has(arg.value)) {
+      if (arg.kind !== "string") return; // enum-member / variable refs can't be
+      // statically resolved (the enum itself guards the name); they are a
+      // legitimate emit form, so we don't flag them as noise.
+      if (!eventDeclared(allowed, arg.value)) {
         push(
           sevWarn,
           arg.start,

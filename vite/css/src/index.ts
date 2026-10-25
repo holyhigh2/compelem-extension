@@ -13,25 +13,61 @@ export interface CompelemCssPluginOptions {
   sassOptions?: Record<string, unknown>
 }
 
+/**
+ * Drop a leading U+FEFF.
+ *
+ * dart-sass prefixes a byte-order mark when the output contains non-ASCII
+ * characters. That is correct for a `.css` file, but this text is embedded in
+ * a tagged template and later handed to `CSSStyleSheet.replaceSync`, where the
+ * BOM is no longer an encoding hint — it glues itself to the first selector
+ * (`\uFEFF.card { … }` matches nothing) and silently drops that rule.
+ * `replaceSync` always decodes as UTF-8, so removing it loses nothing.
+ */
+function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
 export function compelemCss(options: CompelemCssPluginOptions = {}): Plugin {
   const query = options.query ?? "tmpl"
   const qMark = `?${query}`
   const sassOptions = options.sassOptions ?? {}
   // NUL 前缀是 Vite 识别虚拟模块的标准做法
   const PREFIX = "\u0000compelem-css:"
+  // vite 的 Plugin 类型把 resolveId 的 this 声明为 rollup 的 PluginContext
+  // （其上没有 config），运行时才有；经 configResolved 缓存 root，
+  // 供 dev 下 URL 风格路径折算成真实绝对路径。
+  let root = process.cwd()
 
   return {
     name: "vite-plugin-compelem-css",
     enforce: "pre",
 
+    configResolved(config) {
+      root = config.root
+    },
+
     resolveId(source, importer) {
       if (!source.includes(qMark)) return
-      const file = source.slice(0, source.indexOf(qMark))
+      const qIdx = source.indexOf(qMark)
+      let file = source.slice(0, qIdx)
+      // dev 下 importer 是 root-relative URL 风格（/pages/t1/Panel.ce），
+      // 浏览器直接请求 ?tmpl 时 source 同样如此；win32 的 path.resolve 会把
+      // 开头的 "/" 解释成盘根（F:\pages\...），必须先折算成真实绝对路径。
+      // build 下 rollup 传绝对路径 importer，走 isAbsolute 分支保持原行为。
+      const importerFile = importer ? importer.split("?")[0] : ""
+      let baseDir: string
+      if (file.startsWith("/")) {
+        baseDir = root
+        file = file.slice(1)
+      } else if (path.isAbsolute(importerFile)) {
+        baseDir = path.dirname(importerFile)
+      } else if (importerFile) {
+        baseDir = path.dirname(path.resolve(root, `.${importerFile}`))
+      } else {
+        baseDir = root
+      }
       // 归一化为正斜杠，保证虚拟 id 在 dev（URL）下稳定
-      const realPath = (importer
-        ? path.resolve(path.dirname(importer), file)
-        : path.resolve(file)
-      ).split(path.sep).join("/")
+      const realPath = path.resolve(baseDir, file).split(path.sep).join("/")
       // 保留原扩展名并追加 .gen.js：
       // - 原扩展名让 load 能还原出真实文件；
       // - .gen.js 后缀让 Vite css 插件忽略该虚拟模块。
@@ -63,9 +99,9 @@ export function compelemCss(options: CompelemCssPluginOptions = {}): Plugin {
           loadPaths: [path.dirname(realPath)],
           ...sassOptions
         })
-        cssText = result.css
+        cssText = stripBom(result.css)
       } else {
-        cssText = readFileSync(realPath, "utf-8")
+        cssText = stripBom(readFileSync(realPath, "utf-8"))
       }
 
       // 让 Vite 监听原文件，修改后触发重新编译（虚拟模块需手动监听）

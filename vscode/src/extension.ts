@@ -11,6 +11,12 @@ import { getFormatProvider, computeTemplateEdits } from "./format";
 import { toggleHtmlComment, toggleBlockComment } from "./htmlComment";
 import { getCompletionProvider } from "./completion";
 import { getDefinitionProvider } from "./definition";
+import { getHoverProvider } from "./hover";
+import {
+  EMBEDDED_SCHEME,
+  embeddedContentProvider,
+  isEmbeddedUri,
+} from "./embedded";
 import { registerAutoClose } from "./autoClose";
 import { resetTailwindInstalledCache } from "./tailwind";
 import {
@@ -38,7 +44,12 @@ import {
  */
 function applyClassWordPattern(): void {
   const pattern = /[#]?[\w$]+[\w$-]*/g;
-  for (const id of ["typescript", "typescriptreact"]) {
+  for (const id of [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact",
+  ]) {
     vscode.languages.setLanguageConfiguration(id, { wordPattern: pattern });
   }
 }
@@ -47,6 +58,16 @@ export function activate(context: vscode.ExtensionContext): void {
   // Make `ce-form-select` a single word so the whole class string underlines
   // on Ctrl, instead of just the `select` sub-token.
   applyClassWordPattern();
+
+  // Must be registered before anything can open a synthetic document, which is
+  // why it comes first: `embedded.ts` serves the `.ce` TypeScript / CSS
+  // virtual documents through this provider.
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(
+      EMBEDDED_SCHEME,
+      embeddedContentProvider
+    )
+  );
 
   // Decoration styles (rebuilt whenever settings change).
   refreshHighlightStyles();
@@ -63,6 +84,9 @@ export function activate(context: vscode.ExtensionContext): void {
   // even for single-file workspaces and for components the workspace scan
   // may have missed. No workspace folder is required.
   const indexTsDoc = (doc: vscode.TextDocument): void => {
+    // Synthetic documents are `typescript` too (that is the whole point of the
+    // bridge) — indexing them would invent components that do not exist.
+    if (isEmbeddedUri(doc.uri)) return;
     if (TS_LANGUAGES.includes(doc.languageId)) {
       void componentIndex.parseFile(doc.uri);
     }
@@ -77,19 +101,40 @@ export function activate(context: vscode.ExtensionContext): void {
   // `p` inside class="..." re-triggers the Tailwind class completions.
   // Outside h`` templates the provider returns undefined, so this never
   // produces stray suggestions in plain TS/JS code.
+  //
+  // 🔴 The quote characters are NOT optional. VS Code's *default*
+  // `editor.quickSuggestions` is `{ other: "offWhenInlineCompletions",
+  // comments: "off", strings: "off" }`, i.e. **no completion is requested
+  // while typing inside a string**. Every attribute *value* lives inside
+  // quotes (`<style lang="scss">`, `class="px-4"`), so without a trigger on
+  // the opening quote the value list never appears — attribute *names* work
+  // because they sit outside a string. This is exactly why the built-in HTML
+  // extension and Tailwind IntelliSense trigger on `"`. (`" "` was already in
+  // the list for attribute names; the quotes close the value half.)
   const letterTriggers = Array.from({ length: 26 }, (_, i) =>
     String.fromCharCode(97 + i)
   ).concat(Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)));
   context.subscriptions.push(
     vscode.languages.registerFoldingRangeProvider(TS_SELECTOR, getFoldingProvider()),
     vscode.languages.registerDocumentFormattingEditProvider(TS_SELECTOR, getFormatProvider()),
+    // Range formatting matters in `.ce`: the forwarded TypeScript / CSS
+    // formatter only implements the *range* entry point, so a selection inside
+    // <script> / <style> can only be served through it.
+    vscode.languages.registerDocumentRangeFormattingEditProvider(
+      TS_SELECTOR,
+      getFormatProvider()
+    ),
     vscode.languages.registerCompletionItemProvider(
       TS_SELECTOR,
       getCompletionProvider(),
-      ...["-", "<", ".", " ", "$", "{", "@", "/", "[", "]", ":"],
+      ...["-", "<", ".", " ", "$", "{", "@", "/", "[", "]", ":", '"', "'"],
       ...letterTriggers
     ),
-    vscode.languages.registerDefinitionProvider(TS_SELECTOR, getDefinitionProvider())
+    vscode.languages.registerDefinitionProvider(TS_SELECTOR, getDefinitionProvider()),
+    // Hover was the one gap left: without it a `.ce` file showed no tooltip at
+    // all, because the built-in TypeScript extension only answers for
+    // `typescript` documents. See `hover.ts` / `forwardHover`.
+    vscode.languages.registerHoverProvider(TS_SELECTOR, getHoverProvider())
   );
 
   registerAutoClose(context);
@@ -111,11 +156,20 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       indexTsDoc(doc);
+      // Opening a `.ce` is when a developer expects the squiggles to be there.
+      // Without this the whole batch (shape rules + `<script>` type check) only
+      // appeared after the first keystroke, which reads as "the extension does
+      // not check anything". Restricted to `.ce`: a workspace restore can open
+      // dozens of `.ts` files at once, and each one costs a real program.
+      if (doc.languageId === "compelem-ce") scheduleDiagnostics(doc);
     }),
     vscode.window.onDidChangeTextEditorSelection((e) => {
       applyTagMatch(e.textEditor);
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
+      // The bridge refreshes its virtual documents with a `WorkspaceEdit` on
+      // every keystroke; those changes must not trigger diagnostics.
+      if (isEmbeddedUri(e.document.uri)) return;
       if (!TS_LANGUAGES.includes(e.document.languageId)) return;
       scheduleDiagnostics(e.document);
       const active = vscode.window.activeTextEditor;

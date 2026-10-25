@@ -1,7 +1,19 @@
 import * as vscode from "vscode";
 import { componentIndex } from "./componentIndex";
 import { CompelemConfig, getConfig, isComponentTag } from "./config";
-import { findTemplateRanges, findInnermostTemplateRange, TagInfo, tokenizeTags } from "./htmlParser";
+import {
+  attrValueSpan,
+  CE_SECTION_ATTRS,
+  CeSectionName,
+  findCeSectionOpenTag,
+  findTemplateRanges,
+  findInnermostTemplateRange,
+  findCssvarRanges,
+  TagInfo,
+  tokenizeTags,
+} from "./htmlParser";
+import { extractThisFields } from "./ceSource";
+import { forwardCompletion, isEmbeddedUri } from "./embedded";
 import { buildImportEdits } from "./imports";
 import { filterTailwindClasses, isTailwindInstalled } from "./tailwind";
 
@@ -186,6 +198,13 @@ const DECORATORS: {
       detail: "compelem @query element (cached once)",
     },
     {
+      label: "queryAll",
+      snippet:
+        "@queryAll('${1:className}') ${2:els}!: NodeListOf<HTMLElement>",
+      imports: ["queryAll"],
+      detail: "compelem @queryAll element list",
+    },
+    {
       label: "tag",
       snippet: "@tag('${1:l-xx}')",
       imports: ["tag"],
@@ -198,6 +217,12 @@ const DECORATORS: {
       detail: "compelem @prop field",
     },
     {
+      label: "state",
+      snippet: "@state ${1:name} = ${2:value}",
+      imports: ["state"],
+      detail: "compelem @state field (internal, mutable)",
+    },
+    {
       label: "csscope",
       snippet:
         "@csscope(Csscope.${1:INNER})\n" +
@@ -207,7 +232,65 @@ const DECORATORS: {
       imports: ["csscope", "Csscope", "css"],
       detail: "compelem @csscope static getter (css template)",
     },
+    {
+      label: "emits",
+      snippet: "@emits('${1:event}')",
+      imports: ["emits"],
+      detail: "compelem @emits class decorator (declared events, 'update:*' glob)",
+    },
+    {
+      label: "event",
+      snippet: "@event('${1:click}')\n${2:onEvent}() {\n\t$3\n}",
+      imports: ["event"],
+      detail: "compelem @event method decorator (non-view events: window/document/…)",
+    },
+    {
+      label: "debounced",
+      snippet: "@debounced(${1:100})\n${2:method}() {\n\t$3\n}",
+      imports: ["debounced"],
+      detail: "compelem @debounced method (compile-time hoisted)",
+    },
+    {
+      label: "throttled",
+      snippet: "@throttled(${1:100})\n${2:method}() {\n\t$3\n}",
+      imports: ["throttled"],
+      detail: "compelem @throttled method (compile-time hoisted)",
+    },
+    {
+      label: "onced",
+      snippet: "@onced\n${1:method}() {\n\t$2\n}",
+      imports: ["onced"],
+      detail: "compelem @onced method (runs once)",
+    },
   ];
+
+/**
+ * compelem 0.30's signal primitives and friends, offered inside
+ * `import { ... } from 'compelem'` statements. Note `computed` also exists as
+ * a decorator — the module-level function is exported as `signalComputed`
+ * precisely to disambiguate.
+ */
+const SIGNAL_APIS: { label: string; detail: string }[] = [
+  { label: "signal", detail: "signal(initial) — reactive signal" },
+  { label: "effect", detail: "effect(fn) — reactive effect" },
+  { label: "batch", detail: "batch(fn) — batch writes" },
+  { label: "flushSync", detail: "flushSync() — flush pending updates" },
+  { label: "onCleanup", detail: "onCleanup(fn) — cleanup callback" },
+  { label: "untrack", detail: "untrack(fn) — run without tracking" },
+  { label: "signalComputed", detail: "computed(fn) as a module function" },
+  { label: "slotOriginOf", detail: "slotOriginOf(fn) — slot callback provenance" },
+  { label: "hasEmitListener", detail: "hasEmitListener(comp, node, evName)" },
+  { label: "hasModelListener", detail: "hasModelListener(key, ctx)" },
+  { label: "writeModelProp", detail: "writeModelProp(key, v, ctx)" },
+  { label: "defineComponentsSubset", detail: "defineComponentsSubset(names)" },
+];
+
+/** Extended (observer-backed) event names: `@resize`, `@outside.click`, `@mutate.attr`. */
+const EXT_EVENTS: { name: string; detail: string }[] = [
+  { name: "resize", detail: "ResizeObserver-backed element resize" },
+  { name: "outside", detail: "outside[.mousedown/.mouseup/.click/.dblclick] — outside click (default .click)" },
+  { name: "mutate", detail: "mutate[.attr/.child/.char/.tree] — MutationObserver" },
+];
 
 /** True when the `@` at `atPos` sits inside a line or block comment. */
 function atIsInComment(upto: string, atPos: number): boolean {
@@ -308,23 +391,23 @@ const GLOBAL_ATTRS: { name: string; snippet: string }[] = [
 ];
 
 /** Event modifiers suggested after `@event.` (chainable: @click.stop.self). */
-const EVENT_MODIFIERS = [
-  "self",
-  "stop",
-  "prevent",
-  "once",
-  "capture",
-  "passive",
-  "left",
-  "right",
-  "middle",
-  "ctrl",
-  "alt",
-  "shift",
-  "meta",
-  "esc",
-  "debounce",
-  "throttle",
+const EVENT_MODIFIERS: { name: string; detail: string }[] = [
+  { name: "self", detail: "only when target is the element itself" },
+  { name: "stop", detail: "stopPropagation" },
+  { name: "prevent", detail: "preventDefault" },
+  { name: "once", detail: "remove after first trigger" },
+  { name: "capture", detail: "capture phase" },
+  { name: "passive", detail: "passive listener" },
+  { name: "left", detail: "left mouse button only" },
+  { name: "right", detail: "right mouse button only" },
+  { name: "middle", detail: "middle mouse button only" },
+  { name: "ctrl", detail: "ctrl held" },
+  { name: "alt", detail: "alt held" },
+  { name: "shift", detail: "shift held" },
+  { name: "meta", detail: "meta held" },
+  { name: "esc", detail: "escape key (also any key name)" },
+  { name: "debounce", detail: "debounce[:ms] — default 100ms" },
+  { name: "throttle", detail: "throttle[:ms] — default 100ms" },
 ];
 
 /**
@@ -360,6 +443,10 @@ export function buildEventItems(
   }
   for (const e of componentEmits) {
     if (!entered || e.startsWith(entered)) push(e, "component event", "1");
+  }
+  // Observer-backed extended events first among the "common" group.
+  for (const e of EXT_EVENTS) {
+    if (!entered || e.name.startsWith(entered)) push(e.name, e.detail, "2");
   }
   for (const e of COMMON_EVENTS) {
     if (!entered || e.startsWith(entered)) push(e, "event", "2");
@@ -463,7 +550,6 @@ function buildComponentItems(
       if (tag.startsWith(entered) || entered === "l") push(tag, vscode.CompletionItemKind.Class);
     }
   } else if (/^[A-Z]/.test(entered)) {
-    const infos = componentIndex.getByClass(entered[0]);
     for (const label of componentIndex.allTags) {
       if (label.startsWith("l-")) continue;
       const cls = label.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -527,18 +613,228 @@ function propSnippet(name: string): vscode.SnippetString {
   );
 }
 
+// `this.` members are extracted in `ceSource.ts` (shared with the embedded
+// bridge and probed from plain Node). It is only the *fallback* now: for `.ce`
+// files the primary source of `this.` completions is the forwarded TypeScript
+// language service, which knows types, methods and inherited members.
+
+/**
+ * Completion inside a `.ce` section **opening tag** — `<style lang="scss"
+ * scope="host inner">`.
+ *
+ * Two positions are answered, both taken from what the SFC parser actually
+ * reads (`vite/sfc/src/parser.ts`, mirrored by `CE_SECTION_ATTRS`):
+ *
+ *  - attribute **name** inside the tag → `lang` / `scope`, minus the ones
+ *    already written on this tag;
+ *  - attribute **value** between the quotes → the accepted values: `css` /
+ *    `scss` / `sass` for `lang`, `inner` / `host` / `global` for `scope`.
+ *    `scope` is whitespace separated, so only the token under the caret is
+ *    replaced and values already present are dropped.
+ *
+ * Returns `undefined` when the caret is not in such a tag (the caller then
+ * keeps its normal flow) and an array — possibly empty — when it is.
+ */
+function buildSectionAttrItems(
+  doc: vscode.TextDocument,
+  offset: number
+): vscode.CompletionItem[] | undefined {
+  const text = doc.getText();
+  const tag = findCeSectionOpenTag(text, offset);
+  if (!tag) return undefined;
+  const specs = CE_SECTION_ATTRS[tag.name.toLowerCase() as CeSectionName];
+  // `<template>` / `<script>` / `<cssvar>` take no attributes at all.
+  if (!specs || !specs.length) return undefined;
+
+  // --- (a) caret inside an attribute *value* ------------------------------
+  // `attrValueSpan` owns the "is the closing quote really there" question —
+  // `<style lang="` (still typing, no closing quote) must count as inside the
+  // value, otherwise the caret falls through to the attribute-name branch and
+  // the value list never appears.
+  const valueAttr = tag.attrs.find((a) => {
+    const span = attrValueSpan(text, a);
+    return !!span && offset >= span.start && offset <= span.end;
+  });
+
+  if (valueAttr) {
+    const spec = specs.find((s) => s.name === valueAttr.key);
+    if (!spec || !spec.values) return undefined;
+    // Only the token under the caret is replaced (`scope="host in|ner"` →
+    // replace `in`), never the whole multi-value.
+    const before = text.slice(valueAttr.valueStart, offset);
+    const lastWs = Math.max(before.lastIndexOf(" "), before.lastIndexOf("\t"));
+    const tokenStart =
+      lastWs >= 0 ? valueAttr.valueStart + lastWs + 1 : valueAttr.valueStart;
+    const entered = text.slice(tokenStart, offset);
+    const used = new Set(
+      spec.multi ? valueAttr.value.split(/\s+/).filter(Boolean) : []
+    );
+    const replaceRange = new vscode.Range(
+      doc.positionAt(tokenStart),
+      doc.positionAt(offset)
+    );
+    // The parser only reads a **quoted** value (`parseLangAttr` matches
+    // `lang="…"`), so the inserted text must leave a quoted value behind:
+    //  - `lang=""`            → bare value (the quotes are already there);
+    //  - `lang="` (still typing, no closing quote) → value + closing quote;
+    //  - `lang=` (no quotes at all) → quote + value + quote.
+    // Landing a bare word in either of the last two would be ignored by the
+    // build and silently fall back to `css`.
+    const span = attrValueSpan(text, valueAttr)!;
+    const wrap = (v: string): string =>
+      valueAttr.quoteStart < 0
+        ? '"' + v + '"'
+        : span.closed
+          ? v
+          : v + text[valueAttr.quoteStart];
+
+    const items: vscode.CompletionItem[] = [];
+    for (const v of spec.values) {
+      if (entered && !v.value.startsWith(entered)) continue;
+      if (used.has(v.value)) continue;
+      const item = new vscode.CompletionItem(
+        v.value,
+        vscode.CompletionItemKind.EnumMember
+      );
+      item.detail = v.detail;
+      item.documentation = new vscode.MarkdownString(
+        `\`<${tag.name} ${spec.name}="${v.value}">\` — ${v.detail}`
+      );
+      item.insertText = wrap(v.value);
+      item.range = replaceRange;
+      item.filterText = v.value;
+      item.sortText = "0";
+      items.push(item);
+    }
+    return items;
+  }
+
+  // --- (b) caret in the attribute area → attribute names ------------------
+  // The attribute being typed is not "already used": `<style lan|` parses as
+  // the key `lan`, and hiding `lang` right there would make the item vanish
+  // exactly when it is needed.
+  const used = new Set(
+    tag.attrs
+      .filter((a) => offset < a.start || offset > a.end)
+      .map((a) => a.key)
+  );
+  // Token under the caret, so a partial `lan` is replaced rather than doubled.
+  const tok = /[A-Za-z_][\w-]*$/.exec(text.slice(tag.nameEnd, offset));
+  const tokenStart = tok ? offset - tok[0].length : offset;
+  const entered = tok ? tok[0] : "";
+  const replaceRange = new vscode.Range(
+    doc.positionAt(tokenStart),
+    doc.positionAt(offset)
+  );
+
+  const items: vscode.CompletionItem[] = [];
+  for (const spec of specs) {
+    if (used.has(spec.name)) continue;
+    if (entered && !spec.name.startsWith(entered)) continue;
+    const item = new vscode.CompletionItem(
+      spec.name,
+      vscode.CompletionItemKind.Property
+    );
+    item.detail = spec.detail;
+    if (spec.values) {
+      item.documentation = new vscode.MarkdownString(
+        spec.values.map((v) => `- \`${v.value}\` — ${v.detail}`).join("\n")
+      );
+    }
+    item.insertText = new vscode.SnippetString(spec.snippet);
+    item.range = replaceRange;
+    item.filterText = spec.name;
+    item.sortText = "0";
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * Completion entry point.
+ *
+ * Two sources are combined:
+ *
+ *  - `localCompletionItems` — the extension's own knowledge: directive
+ *    functions, component props, global attributes, event names, Tailwind
+ *    classes, and the regex-based `this.` fallback;
+ *  - `forwardCompletion` — the real TypeScript / CSS language service, reached
+ *    through the synthetic documents in `embedded.ts`. This is what restores
+ *    IntelliSense inside `<script>` (which used to be dead) and inside
+ *    `<template>` expressions (which used to be a regex guess).
+ */
 export function getCompletionProvider(): vscode.CompletionItemProvider {
   return {
-    provideCompletionItems(
+    async provideCompletionItems(
       doc: vscode.TextDocument,
-      position: vscode.Position
-    ): vscode.CompletionItem[] | undefined {
+      position: vscode.Position,
+      _token: vscode.CancellationToken,
+      context: vscode.CompletionContext
+    ): Promise<vscode.CompletionItem[] | undefined> {
+      // Never react to our own synthetic documents. The bridge opens them with
+      // the `compelem-embedded` scheme, so the selector would already filter
+      // them out — this is belt and braces against an infinite forward loop.
+      if (isEmbeddedUri(doc.uri)) return undefined;
+
       const cfg = getConfig();
+      const local = localCompletionItems(doc, position, cfg);
+      if (doc.languageId !== "compelem-ce" || !cfg.completion.embedded) {
+        return local;
+      }
+
+      const forwarded = await forwardCompletion(
+        doc,
+        position,
+        context?.triggerCharacter
+      );
+      if (!forwarded || !forwarded.length) return local;
+      // Ours first — their `sortText` (usually "0…") still decides the final
+      // order inside the widget.
+      return local ? [...local, ...forwarded] : forwarded;
+    },
+  };
+}
+
+function localCompletionItems(
+  doc: vscode.TextDocument,
+  position: vscode.Position,
+  cfg: CompelemConfig
+): vscode.CompletionItem[] | undefined {
       const offset = doc.offsetAt(position);
       const text = doc.getText();
 
       const lineText = doc.lineAt(position.line).text;
       const upto = lineText.slice(0, position.character);
+
+      // --- inside `import { ... } from 'compelem'`: the 0.30 signal API and
+      // friends (the decorator names are covered by DECORATORS' import edits;
+      // here the caret is already inside the braces).
+      const importMatch = /import\s*\{([^}]*)$/.exec(upto);
+      if (importMatch) {
+        const typed = importMatch[1].split(",").pop()!.trim();
+        const items: vscode.CompletionItem[] = [];
+        const replaceRange = new vscode.Range(
+          new vscode.Position(
+            position.line,
+            position.character - typed.length
+          ),
+          position
+        );
+        for (const api of SIGNAL_APIS) {
+          if (typed && !api.label.startsWith(typed)) continue;
+          const item = new vscode.CompletionItem(
+            api.label,
+            vscode.CompletionItemKind.Function
+          );
+          item.detail = api.detail;
+          item.insertText = api.label;
+          item.range = replaceRange;
+          item.filterText = api.label;
+          item.sortText = "0";
+          items.push(item);
+        }
+        if (items.length) return items;
+      }
 
       // --- `@` handling: decorators outside templates, event names inside
       const ranges = findTemplateRanges(text);
@@ -593,15 +889,15 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
             );
             const items: vscode.CompletionItem[] = [];
             for (const mod of EVENT_MODIFIERS) {
-              if (used.includes(mod)) continue;
+              if (used.includes(mod.name)) continue;
               const item = new vscode.CompletionItem(
-                "." + mod,
+                "." + mod.name,
                 vscode.CompletionItemKind.Property
               );
-              item.detail = "event modifier";
-              item.insertText = "." + mod;
+              item.detail = mod.detail;
+              item.insertText = "." + mod.name;
               item.range = replaceRange;
-              item.filterText = "." + mod;
+              item.filterText = "." + mod.name;
               item.sortText = "0";
               items.push(item);
             }
@@ -613,7 +909,52 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
       const inTemplate = ranges.some(
         (r) => offset >= r.start && offset <= r.end + 1
       );
-      if (!inTemplate) return undefined;
+      const cssvarRanges = findCssvarRanges(text);
+      const inCssvar = cssvarRanges.some(
+        (r) => offset >= r.start && offset <= r.end + 1
+      );
+
+      // --- `.ce` section tags: `<style lang="scss">` -----------------------
+      // Handled before the template/cssvar gate: a section *opening tag* is
+      // outside every body range, so without this branch the caret there ends
+      // the provider with `undefined` (no attribute help at all).
+      if (doc.languageId === "compelem-ce") {
+        const sectionItems = buildSectionAttrItems(doc, offset);
+        if (sectionItems) return sectionItems;
+      }
+
+      if (!inTemplate && !inCssvar) return undefined;
+
+      // --- `this.` completion: suggest fields from the script section -------
+      const thisMatch = /this\.([A-Za-z_$][\w$]*)?$/.exec(upto);
+      if (thisMatch) {
+        const fields = extractThisFields(text);
+        if (fields.length) {
+          const entered = thisMatch[1] || "";
+          const lastDot = upto.lastIndexOf(".");
+          const replaceRange = new vscode.Range(
+            new vscode.Position(position.line, lastDot),
+            position
+          );
+          const items: vscode.CompletionItem[] = [];
+          for (const f of fields) {
+            if (entered && !f.startsWith(entered)) continue;
+            const item = new vscode.CompletionItem(
+              f,
+              vscode.CompletionItemKind.Property
+            );
+            item.detail = "component field";
+            item.insertText = f;
+            item.range = replaceRange;
+            item.sortText = "0";
+            items.push(item);
+          }
+          if (items.length) return items;
+        }
+      }
+
+      // --- If in cssvar section, stop here (no template-specific completions)
+      if (inCssvar) return undefined;
 
       // --- component completion: <l-xx or <Xxxx
       if (cfg.completion.components) {
@@ -658,12 +999,11 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
         // treated as "inside" the class value.
         const classAttr = openTag.attrs.find((a) => {
           if (a.key !== "class" || !a.hasValue || a.quoteStart < 0) return false;
-          if (offset < a.valueStart) return false;
-          const valueEnd =
-            text[a.end - 1] === '"' || text[a.end - 1] === "'"
-              ? a.end - 1
-              : a.end;
-          return offset <= valueEnd;
+          // `attrValueSpan` rather than `a.end` — the closing quote must not be
+          // counted as part of the value, and an unterminated `class="` (still
+          // typing) must still count as inside it.
+          const span = attrValueSpan(text, a);
+          return !!span && offset >= span.start && offset <= span.end;
         });
         // Cursor inside `${...}` interpolation → leave to TS completions.
         if (classAttr && interpDepth === 0) {
@@ -788,6 +1128,4 @@ export function getCompletionProvider(): vscode.CompletionItemProvider {
       }
 
       return undefined;
-    },
-  };
 }

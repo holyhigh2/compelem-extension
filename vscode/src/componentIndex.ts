@@ -1,4 +1,48 @@
 import * as vscode from "vscode";
+import { getConfig } from "./config";
+
+/**
+ * 组件索引扫描模式，唯一读取点（默认值在 `config.ts`）。
+ * 分开返回 includes / 已剥掉 `!` 的 excludes，供 `findFiles` 与 watcher 各自取用。
+ */
+function indexPatterns(): { includes: string[]; excludes: string[] } {
+  const cfg = getConfig().componentIndex.patterns;
+  return {
+    includes: cfg.filter((p) => !p.startsWith("!")),
+    excludes: cfg
+      .filter((p) => p.startsWith("!"))
+      .map((p) => p.slice(1)),
+  };
+}
+
+/**
+ * `workspace.findFiles(include, exclude)` 的 `exclude` 是**单个** GlobPattern，
+ * 不是数组，也不支持逗号分隔——`"a,b"` 会被当成含逗号的字面量，永不匹配
+ * （旧代码 `excludes.join(",")` 因此只在「恰好一个排除项」时碰巧有效）。
+ * 多个排除项必须包成 `{a,b}` 花括号。
+ */
+function toExcludeGlob(excludes: string[]): string | undefined {
+  if (!excludes.length) return undefined;
+  return excludes.length === 1 ? excludes[0] : `{${excludes.join(",")}}`;
+}
+
+/**
+ * 极简 glob → RegExp（只覆盖排除模式用得到的 `**` / `*` / `?`）。
+ * `createFileSystemWatcher` 没有 exclude 参数，排除项只能在回调里过滤，
+ * 因此需要把 node_modules 等排除 glob 这类模式转成可测试的正则。
+ * 路径分隔符两种都接受（Windows fsPath 用 `\`）。
+ */
+function globToRegExp(glob: string): RegExp {
+  const esc = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const body = esc
+    .replace(/\*\*\//g, "\u0000")
+    .replace(/\*\*/g, "\u0001")
+    .replace(/\*/g, "[^/\\\\]*")
+    .replace(/\?/g, ".")
+    .replace(/\u0000/g, "(?:.*[/\\\\])?")
+    .replace(/\u0001/g, ".*");
+  return new RegExp("^" + body + "$", "i");
+}
 
 /** A single component property discovered from `@prop` / `.d.ts` / `@attrs`. */
 export interface PropInfo {
@@ -338,7 +382,13 @@ export class ComponentIndex {
     }
     try {
       const data = await vscode.workspace.fs.readFile(uri);
-      const text = Buffer.from(data).toString("utf8");
+      let text = Buffer.from(data).toString("utf8");
+
+      // For .ce files, extract the script content from <script> tags
+      if (uri.path.endsWith(".ce")) {
+        text = extractScriptFromCe(text);
+      }
+
       const starts = lineStarts(text);
       // Index *all* classes in the file so base classes (which carry no
       // @tag decorator) can contribute their props through `extends`.
@@ -455,43 +505,32 @@ export class ComponentIndex {
     this.byClass.clear();
     this.byUri.clear();
     this.classDecls.clear();
-    const cfg = vscode.workspace
-      .getConfiguration("compelem")
-      .get<string[]>("componentIndex.patterns", [
-        "**/src/**/*.ts",
-        "**/src/**/*.tsx",
-        "!**/node_modules/**",
-      ]);
-    const includes = cfg.filter((p) => !p.startsWith("!"));
-    const excludes = cfg.filter((p) => p.startsWith("!")).join(",");
-    for (const folder of folders) {
-      for (const include of includes) {
-        try {
-          const uris = await vscode.workspace.findFiles(
-            include,
-            excludes || undefined
-          );
-          for (const u of uris) await this.parseFile(u);
-        } catch {
-          /* ignore glob errors */
-        }
+    const { includes, excludes } = indexPatterns();
+    const excludeGlob = toExcludeGlob(excludes);
+    // `findFiles` 不传 RelativePattern 时**本来就**覆盖所有工作区根；旧代码外面
+    // 再套一层 `for (const folder of folders)` 却从没用到 `folder`，等于把同一批
+    // 文件解析 N 次（N = 工作区根数），多根工作区启动索引成倍变慢。
+    for (const include of includes) {
+      try {
+        const uris = await vscode.workspace.findFiles(include, excludeGlob);
+        for (const u of uris) await this.parseFile(u);
+      } catch {
+        /* ignore glob errors */
       }
     }
     // Fallback: if the configured patterns located nothing (e.g. components
     // live outside `src/`, or the workspace uses a flat layout), scan every
-    // .ts/.tsx file in the workspace (node_modules excluded). This keeps
+    // .ts/.tsx/.ce file in the workspace (node_modules excluded). This keeps
     // component completion working without the user having to tweak settings.
     if (this.byTag.size === 0 && folders.length) {
-      const broad = ["**/*.ts", "**/*.tsx"];
+      const broad = ["**/*.ts", "**/*.tsx", "**/*.ce"];
       const broadExclude = "**/node_modules/**";
-      for (const folder of folders) {
-        for (const include of broad) {
-          try {
-            const uris = await vscode.workspace.findFiles(include, broadExclude);
-            for (const u of uris) await this.parseFile(u);
-          } catch {
-            /* ignore glob errors */
-          }
+      for (const include of broad) {
+        try {
+          const uris = await vscode.workspace.findFiles(include, broadExclude);
+          for (const u of uris) await this.parseFile(u);
+        } catch {
+          /* ignore glob errors */
         }
       }
     }
@@ -500,18 +539,32 @@ export class ComponentIndex {
   /** Watch the workspace for added/changed/deleted component files. */
   async startWatching(): Promise<void> {
     this.disposeWatching();
-    const cfg = vscode.workspace
-      .getConfiguration("compelem")
-      .get<string[]>("componentIndex.patterns", []);
-    const includes = cfg.filter((p) => !p.startsWith("!"));
+    const { includes, excludes } = indexPatterns();
+    // ⚠️ createFileSystemWatcher 只接受**一个** glob：多个模式必须用 `{a,b}` 花括号
+    // 组合。旧写法 `includes.join(",")` 会被当成含逗号的字面量模式 ⇒ 永不匹配，
+    // 索引实际上只在启动时扫一次（编辑后补全/hover 一直是旧数据）。
+    const pattern =
+      includes.length > 1
+        ? `{${includes.join(",")}}`
+        : includes[0] || "**/*.{ts,tsx,ce}";
     const watcher = vscode.workspace.createFileSystemWatcher(
-      includes.map((p) => p).join(",") || "**/*.ts",
+      pattern,
       false,
-      true,
+      // 第 3 参 ignoreChangeEvents 原为 true ⇒ onDidChange 是死代码：编辑已索引文件
+      // （新增 @prop、改 @tag）后索引不刷新，必须重启窗口。watcher 不支持排除 glob，
+      // 排除项改在回调里按 glob 过滤（见 skip）。
+      false,
       false
     );
-    watcher.onDidCreate((u) => this.parseFile(u));
-    watcher.onDidChange((u) => this.parseFile(u));
+    const excludeRegExps = excludes.map(globToRegExp);
+    const skip = (u: vscode.Uri) =>
+      excludeRegExps.some((re) => re.test(u.fsPath));
+    watcher.onDidCreate((u) => {
+      if (!skip(u)) this.parseFile(u);
+    });
+    watcher.onDidChange((u) => {
+      if (!skip(u)) this.parseFile(u);
+    });
     watcher.onDidDelete((u) => this.removeUri(u));
     this.watcher = watcher;
   }
@@ -522,6 +575,17 @@ export class ComponentIndex {
       this.watcher = undefined;
     }
   }
+}
+
+/**
+ * Extract the script content from a .ce (SFC) file.
+ * Finds <script>...</script> and returns the content inside.
+ */
+function extractScriptFromCe(text: string): string {
+  const SCRIPT_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  const match = SCRIPT_RE.exec(text);
+  if (!match) return "";
+  return match[1];
 }
 
 export const componentIndex = new ComponentIndex();

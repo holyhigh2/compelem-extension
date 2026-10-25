@@ -1,13 +1,24 @@
 .vscode/**
 .vscode-test/**
+.workbuddy/**
 src/**
 scripts/**
 node_modules/**
 .gitignore
 tsconfig.json
 **/tsconfig.json
-**/*.map
 **/*.ts
+**/*.log
+# Diagnostic leftovers written to the repo root by the probe/verify commands.
+# Caught for real: a `vsce package` run shipped `_final-check.txt` / `_package.txt`.
+_*.txt
+_*.mjs
+# The three lines below are a whitelist, so they must stay LAST: a later `!`
+# re-includes a file an earlier pattern excluded. A `**/*.map` line used to sit
+# above, which is why every source map shipped anyway — silently. Source maps
+# are shipped on purpose (they make a user-reported stack trace readable, and
+# the repository is public); put an exclusion *below* these lines if that ever
+# changes.
 !out/**
 !snippets/**
 !resources/**

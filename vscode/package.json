@@ -2,7 +2,7 @@
   "name": "compelem-vscode",
   "displayName": "Compelem",
   "description": "Syntax highlight, IntelliSense, snippets, diagnostics, and navigation support for the compelem framework's h`` template rendering.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "holyhigh2",
   "license": "MIT",
   "repository": {
@@ -15,11 +15,16 @@
   "categories": [
     "Programming Languages",
     "Snippets",
+    "Icon Themes",
     "Other"
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onLanguage:typescript"
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:compelem-ce"
   ],
   "main": "./out/extension.js",
   "icon": "resources/icon.png",
@@ -49,13 +54,30 @@
         "command": "compelem.toggleComment",
         "key": "ctrl+/",
         "mac": "cmd+/",
-        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
+        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact || editorLangId == compelem-ce)"
       },
       {
         "command": "compelem.toggleBlockComment",
         "key": "ctrl+shift+/",
         "mac": "cmd+shift+/",
-        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact)"
+        "when": "editorTextFocus && (editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact || editorLangId == compelem-ce)"
+      }
+    ],
+    "languages": [
+      {
+        "id": "compelem-ce",
+        "aliases": [
+          "Compelem CE",
+          "compelem-ce"
+        ],
+        "extensions": [
+          ".ce"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./resources/fileicons/compelem-ce-light.svg",
+          "dark": "./resources/fileicons/compelem-ce-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -66,7 +88,8 @@
           "source.ts",
           "source.tsx",
           "source.js",
-          "source.js.jsx"
+          "source.js.jsx",
+          "text.html.compelem-ce"
         ],
         "embeddedLanguages": {
           "meta.embedded.line.ts": "typescript"
@@ -79,9 +102,19 @@
           "source.ts",
           "source.tsx",
           "source.js",
-          "source.js.jsx"
+          "source.js.jsx",
+          "text.html.compelem-ce"
         ],
         "embeddedLanguages": {
+          "meta.embedded.line.ts": "typescript"
+        }
+      },
+      {
+        "scopeName": "text.html.compelem-ce",
+        "path": "./syntaxes/compelem-ce.tmLanguage.json",
+        "language": "compelem-ce",
+        "embeddedLanguages": {
+          "source.ts": "typescript",
           "meta.embedded.line.ts": "typescript"
         }
       }
@@ -139,6 +172,11 @@
           "default": true,
           "description": "Automatically insert \"\" after the `=` sign when typing a plain attribute (e.g. class=) inside h`` templates."
         },
+        "compelem.completion.embedded": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Forward `.ce` requests to VS Code's own TypeScript / CSS language services, so IntelliSense inside `<script>`, inside `<template>` expressions and inside a `<cssvar>` value is the real one (types, methods, inherited members) instead of the extension's regex-based list. Turning this off falls back to the local `this.` completion only."
+        },
         "compelem.completion.tailwind.enabled": {
           "type": "boolean",
           "default": true,
@@ -187,6 +225,31 @@
           "default": true,
           "description": "Check that @event handler values are function references (e.g. @click=\"${this.onClick}\" where onClick is a method or arrow-function field)."
         },
+        "compelem.diagnostics.rules.stateArg": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror the compiler's `E-STATE-ARG`: `@state(...)` accepts only `StateOption` keys (`shallow` / `hasChanged`), and the deprecated `{ prop: 'x' }` form is reported."
+        },
+        "compelem.diagnostics.rules.propArg": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror the compiler's `E-PROP-ARG`: `@prop(...)` accepts only `PropOption` keys (no `defaultValue`; put defaults on the field initializer)."
+        },
+        "compelem.diagnostics.rules.propAssignment": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror the compiler's `E-PROP-ASSIGN`: non-`model` props must not be assigned inside the component (`model: true` props are writable)."
+        },
+        "compelem.diagnostics.rules.mutateModifier": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror the compiler's `E-MUTATE-MODIFIER`: `@mutate` must carry one of `.attr` / `.child` / `.char` / `.tree`."
+        },
+        "compelem.diagnostics.rules.superInTemplate": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mirror the compiler's `E-SUPER-IN-TEMPLATE`: `super` must not appear inside a `render()` template interpolation."
+        },
         "compelem.diagnostics.rules.tagDirectivePlacement": {
           "type": "boolean",
           "default": true,
@@ -196,6 +259,16 @@
           "type": "boolean",
           "default": true,
           "description": "Check that text-type directives (forEach, when, ifTrue, ifElse, slot, html) appear inside tag body, not as standalone directive attributes."
+        },
+        "compelem.diagnostics.rules.ceTypeCheck": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Type-check the `<script>` section of a `.ce` file with a real TypeScript language service (using VS Code's bundled TypeScript)."
+        },
+        "compelem.diagnostics.rules.scriptShape": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run the build's `<script>` shape rules on a `.ce` file that has a `<template>`: exactly one top-level class (`E-CE-CLASS-COUNT`), exported (`E-CE-CLASS-EXPORT`), extending `CompElem` (`E-CE-CLASS-BASE`). Uses the SFC plugin's own implementation, so the editor and `vite build` always agree."
         },
         "compelem.diagnostics.severity": {
           "type": "object",
@@ -231,17 +304,31 @@
         "compelem.folding.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable code folding for paired tags inside h`` templates."
+          "description": "Enable code folding. Paired HTML tags fold inside h`` templates and inside the <template> body of a .ce SFC; in .ce files the top-level section tags (<template>/<script>/<style>/<cssvar>) and the multi-line { ... } blocks inside <script>/<style> also fold."
         },
         "compelem.navigation.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable Ctrl+click navigation for component tags, this.xxx members and css classes inside h`` templates."
+          "description": "Enable Ctrl+click navigation and hover for component tags, this.xxx members and CSS classes inside h`` templates, and — in .ce files — the TypeScript-backed navigation and hover of the <script> section, of template expressions and of <cssvar> values."
         },
         "compelem.format.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable formatting of the HTML inside h`` templates (Format Document / format on save)."
+          "description": "Enable formatting of compelem sources: the HTML inside h`` templates, the <template> body of a .ce SFC, and — in .ce files — the <script> / <style> bodies via the built-in TypeScript / CSS formatters."
+        },
+        "compelem.format.embeddedSections": {
+          "type": "boolean",
+          "default": true,
+          "description": "In .ce files, also format the <script> and <style> bodies using VS Code's own TypeScript / CSS formatters. Turn off to keep the extension's formatting limited to the <template> body."
+        },
+        "compelem.format.embeddedIndent": {
+          "type": "string",
+          "enum": [
+            "tag",
+            "flush"
+          ],
+          "default": "tag",
+          "markdownDescription": "Indentation of the `<script>` / `<style>` / `<cssvar>` bodies in a `.ce` file. `tag` (default) indents them one level below the section tag, matching `<template>`. `flush` keeps them at column 0 — the Vue convention; prefer it when a `<script>` body contains multi-line template literals whose leading whitespace is significant."
         },
         "compelem.format.indentSize": {
           "type": "integer",
@@ -271,9 +358,10 @@
           "default": [
             "**/src/**/*.ts",
             "**/src/**/*.tsx",
+            "**/src/**/*.ce",
             "!**/node_modules/**"
           ],
-          "description": "Glob patterns searched to build the component index (l-xx tags) used for completions and navigation."
+          "description": "Glob patterns searched to build the component index (l-xx tags) used for completions and navigation. `!`-prefixed entries are exclusions. Keep in sync with DEFAULT_COMPONENT_INDEX_PATTERNS in src/config.ts."
         },
         "compelem.import.source": {
           "type": "string",
@@ -296,14 +384,21 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "npm run vendor && tsc -p ./",
+    "watch": "npm run vendor && tsc -watch -p ./",
     "package": "vsce package",
-    "generate:tailwind": "node scripts/generate-tailwind-data.mjs"
+    "generate:tailwind": "node scripts/generate-tailwind-data.mjs",
+    "vendor": "tsc ../vite/sfc/src/script-rules.ts --outDir out/vendor --module commonjs --target ES2020 --strict --skipLibCheck --moduleResolution node"
+  },
+  "peerDependencies": {
+    "compelem": "^0.30.0-beta.4"
   },
   "devDependencies": {
     "@types/node": "^18.0.0",
     "@types/vscode": "^1.70.0",
-    "typescript": "^5.0.0"
+    "compelem": "^0.30.0-beta.4",
+    "typescript": "^5.0.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.3.2"
   }
 }
