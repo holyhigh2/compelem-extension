@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-compelem-scss",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "holyhigh2",
   "description": "Vite plugin that compiles SCSS inside compelem css`` tagged templates at build time.",
   "type": "module",
@@ -45,7 +45,7 @@
     "magic-string": "^0.30.10"
   },
   "peerDependencies": {
-    "compelem": ">=0.26.0",
+    "compelem": ">=0.30.0-beta.14",
     "sass": ">=1.50.0",
     "vite": ">=5.0.0"
   },
@@ -56,7 +56,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "compelem": "^0.30.0-beta.4",
+    "compelem": "^0.30.0-beta.14",
     "sass": "^1.102.0",
     "typescript": "^5.5.4",
     "vite": "^5.4.2"
