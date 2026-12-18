@@ -390,12 +390,12 @@
     "vendor": "tsc ../vite/sfc/src/script-rules.ts ../vite/sfc/src/parser.ts ../vite/sfc/src/base-resolver.ts ../vite/sfc/src/types.ts --outDir out/vendor --rootDir ../vite/sfc/src --declaration --module commonjs --target ES2020 --strict --skipLibCheck --moduleResolution node"
   },
   "peerDependencies": {
-    "compelem": "^0.30.0-beta.4"
+    "compelem": "^0.30.0-beta.6"
   },
   "devDependencies": {
     "@types/node": "^18.0.0",
     "@types/vscode": "^1.70.0",
-    "compelem": "^0.30.0-beta.4",
+    "compelem": "^0.30.0-beta.6",
     "typescript": "^5.0.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"

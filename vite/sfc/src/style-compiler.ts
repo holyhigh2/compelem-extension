@@ -3,9 +3,9 @@
  *
  * 设计取舍：
  *
- * - **为什么在 sfc 内部编译，而不是复用 vite-plugin-compelem-scss**：那个插件
- *   在源码里扫 `css`` ` 标签模板，调用 `compileString` 时不传 `url`，所以
- *   `@use './tokens'` 相对的是 cwd 而不是 `.ce` 所在目录 —— 实测直接报
+ * - **为什么在 sfc 内部编译，而不是交给编译器内置的内联 `css` 模板预编译**：
+ *   内联预编译在源码里扫 `css`` ` 标签模板，调用 `compileString` 时不传 `url`，
+ *   所以 `@use './tokens'` 相对的是 cwd 而不是 `.ce` 所在目录 —— 实测直接报
  *   `Can't find stylesheet to import.`。它还拿不到 style 段在文件里的行号，
  *   报错定位只能到模板相对坐标。
  * - **为什么不做结果缓存**：缓存键是块内容，而 `@use` 引入的文件不在键里。
@@ -43,7 +43,7 @@ async function loadSass(): Promise<SassModuleLike> {
   }
 }
 
-/** sass 未安装时的错误 —— 文案与 vite-plugin-compelem-scss 保持一致。 */
+/** sass 未安装时的错误 —— 文案与编译器内置的提示保持一致。 */
 export class SassUnavailableError extends Error {
   constructor() {
     super('需要 sass 来编译 <style lang="scss">，请先安装：npm i -D sass')

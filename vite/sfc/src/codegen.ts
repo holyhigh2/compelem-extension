@@ -21,6 +21,7 @@ const FAMILY_DECORATORS = [
   'throttled',
   'onced',
   'event',
+  'resource',
   'csscope',
   'tag',
   'emits',

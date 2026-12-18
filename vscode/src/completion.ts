@@ -262,6 +262,14 @@ const DECORATORS: {
       imports: ["onced"],
       detail: "compelem @onced method (runs once)",
     },
+    {
+      label: "resource",
+      snippet:
+        "@resource<${1:Row[]}>((self, sig) => ${2:loadRows(self, sig)})\n${3:rows}!: ResourceView<${1:Row[]}>",
+      imports: ["resource", "type ResourceView"],
+      detail:
+        "compelem @resource field (async resource view: data / status / error / busy / load)",
+    },
   ];
 
 /**
@@ -283,6 +291,14 @@ const SIGNAL_APIS: { label: string; detail: string }[] = [
   { label: "hasModelListener", detail: "hasModelListener(key, ctx)" },
   { label: "writeModelProp", detail: "writeModelProp(key, v, ctx)" },
   { label: "defineComponentsSubset", detail: "defineComponentsSubset(names)" },
+  {
+    label: "createResource",
+    detail: "createResource(loader, source?, opts?) — async resource outside a component",
+  },
+  {
+    label: "RESOURCE_TIMEOUT",
+    detail: "RESOURCE_TIMEOUT — resource timeout marker (resource.error)",
+  },
 ];
 
 /** Extended (observer-backed) event names: `@resize`, `@outside.click`, `@mutate.attr`. */

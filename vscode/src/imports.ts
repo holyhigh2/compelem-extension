@@ -111,8 +111,15 @@ export function computeImportEdits(
   const imported = new Set<string>();
   for (const s of stmts) for (const n of s.names) imported.add(n);
 
+  // Entries may carry an inline `type` modifier (`"type ResourceView"`), which
+  // keeps the generated import valid under `verbatimModuleSyntax`.
   const needed = [...new Set(symbols)]
-    .filter((s) => s && !imported.has(s) && !hasLocalDefinition(text, s))
+    .map((s) => s.trim())
+    .filter((s) => {
+      if (!s) return false;
+      const name = s.replace(/^type\s+/, "");
+      return !imported.has(name) && !hasLocalDefinition(text, name);
+    })
     .sort();
 
   if (!needed.length) return [];

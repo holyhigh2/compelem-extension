@@ -29,8 +29,17 @@ runs in two stages:
    like a hand-written `.ts` component.
 
 Consequences: the plugin requires `compelem` and `@compelem/compiler`
-`>= 0.30.0-beta`; template / decorator violations (D-series static-analysis
+`>= 0.30.0-beta.6`; template / decorator violations (D-series static-analysis
 gate and E-* conventions) fail the build with the compiler's own diagnostics.
+
+> **0.3.0 needs `@compelem/compiler >= 0.30.0-beta.6`, not `beta.4` / `beta.5`.**
+> The plugin imports `compileSource`, `scanKnownTags` and `collectDiagnostics` —
+> three entry points that first shipped in `beta.5`. `.ce` support for
+> `@resource` first shipped in `beta.6`: older compilers leave the no-op
+> decorator and the field in place, so `this.rows` is `undefined` with no
+> warning. `npm i vite-plugin-compelem-sfc` pulls `beta.6` automatically; only
+> a lockfile that pinned `beta.4` / `beta.5` needs an explicit
+> `npm i @compelem/compiler@0.30.0-beta.6`.
 
 ## .ce File Format
 
@@ -224,10 +233,10 @@ codegen, and land as compressed CSS:
 | Where | Compiled by |
 |---|---|
 | `<style lang="scss">` | this plugin (dart-sass, built in) |
-| `css\`...\`` inside `<script>` | `vite-plugin-compelem-scss` — its `include` must cover `.ce` |
+| `css\`...\`` inside `<script>` | `@compelem/compiler` (dart-sass, built in) |
 
 The split is deliberate: `<script>`-level `css\`` is a normal compelem source
-construct, and the scss plugin already rewrites it in `.ts` files. `<style>` is
+construct, so the compiler's Vite plugin rewrites it; `<style>` is
 a `.ce`-only section, so the .ce plugin owns it.
 
 ### One group per scope
